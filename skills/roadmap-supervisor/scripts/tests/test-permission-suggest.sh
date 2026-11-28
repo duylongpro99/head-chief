@@ -208,7 +208,9 @@ out="$(HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/draft.sh')"; rc=$?
 silent "$out" $rc; check "hook does not allow a shared script with other content" $? "rc=$rc $out"
 for c in 'bash scripts/test.sh && rm -rf x' 'cd scripts && bash test.sh' 'bash scripts/test.sh | sh' \
          'bash scripts/test.sh > out' 'bash scripts/test.sh 2>/dev/null' 'bash scripts/test.sh $(whoami)' \
-         'sh scripts/test.sh' 'scripts/test.sh' 'X=1 bash scripts/test.sh'; do
+         'sh scripts/test.sh' 'scripts/test.sh' 'X=1 bash scripts/test.sh' \
+         'bash scripts/test.sh x#; touch PWNED1' "bash scripts/test.sh \$'\\'' ; touch PWNED2 #'" \
+         'bash scripts/test.sh "a b"' 'bash scripts/test.sh \x' 'bash scripts/test.sh ~/x'; do
   out="$(HOOK_CWD="$C" hook W:p7 Bash "$c")"; rc=$?
   silent "$out" $rc; check "hook does not allow: $c" $? "rc=$rc $out"
 done
@@ -218,6 +220,12 @@ silent "$out" $rc; check "hook does not allow a script the user settings deny" $
 mkdir -p "$C/.claude"; echo '{"permissions":{"deny":["Bash(bash:*)"]}}' > "$C/.claude/settings.json"
 out="$(HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
 silent "$out" $rc; check "hook does not allow a script the project settings deny" $? "rc=$rc $out"
+echo '{"permissions":{"ask":["Bash"]}}' > "$C/.claude/settings.json"
+out="$(HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
+silent "$out" $rc; check "hook does not allow a script the project settings always ask about" $? "rc=$rc $out"
+echo "{\"permissions\":{\"ask\":[\"Bash(bash $C/scripts/test.sh:*)\"]}}" > "$ROOT/ask.json"
+out="$(CLAUDE_USER_SETTINGS="$ROOT/ask.json" HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
+silent "$out" $rc; check "hook does not allow a script the user settings ask about" $? "rc=$rc $out"
 rm -rf "$C/.claude"
 for input in 'not json' '[]' '{"tool_name":"Bash","tool_input":"bash scripts/test.sh"}' \
              "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":[1]},\"cwd\":\"$C\"}" \
@@ -228,6 +236,20 @@ done
 mkdir -p "$ROOT/bad-store"; echo '{"entries":[{"oops":1}]}' > "$ROOT/bad-store/rules.json"
 out="$(SHARED_ALLOW_DIR="$ROOT/bad-store" HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh' 2>&1)"; rc=$?
 silent "$out" $rc; check "hook stays quiet when the shared store is broken" $? "rc=$rc $out"
+
+# --- sync housekeeping
+"${PS[@]}" sync "$WT" >/dev/null && jq -e --arg w "$WT" '.synced | has($w)' "$SHARED_ALLOW_DIR/rules.json" >/dev/null
+git -C "$A" worktree remove --force "$WT"; "${PS[@]}" sync "$A" >/dev/null
+! jq -e --arg w "$WT" '.synced | has($w)' "$SHARED_ALLOW_DIR/rules.json" >/dev/null
+check "sync forgets a worktree that was removed" $?
+echo '{"permissions":["oops"]}' > "$B/.claude/settings.local.json"
+out="$("${PS[@]}" sync "$B" 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && grep -qF 'unexpected type' <<<"$out" && [ "$(cat "$B/.claude/settings.local.json")" = '{"permissions":["oops"]}' ]
+check "sync refuses a settings file of the wrong shape and leaves it as it was" $? "rc=$rc $out"
+mkdir -p "$G2/.claude"; echo '{"permissions":{"allow":"x"}}' > "$G2/.claude/settings.local.json"
+printf '{}' | CLAUDE_PROJECT_DIR="$G2" "${PS[@]}" seed; rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$G2/.claude/settings.local.json")" = '{"permissions":{"allow":"x"}}' ]
+check "seed leaves a settings file of the wrong shape alone" $?
 
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

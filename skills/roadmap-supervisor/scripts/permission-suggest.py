@@ -11,7 +11,8 @@
 log      Appends {ts, session, cwd, pane, tool, command} to the log (mode 600). When the
          Bash command is exactly one run of a shared script whose content is approved,
          looked up by its path from the git root of the hook's cwd (a worktree root
-         counts), and no deny rule in the user or project settings covers it, it prints
+         counts), and no deny or ask rule in the user or project settings covers it, and
+         the command has only letters, digits, spaces and _ . / : = , @ + -, it prints
          the PermissionRequest "allow" decision. Otherwise it prints nothing, so the
          dialog shows as usual. Always exits 0; any error means no answer.
 seed     Merges the project rule list into $CLAUDE_PROJECT_DIR/.claude/settings.local.json
@@ -118,6 +119,9 @@ SKILL_SCRIPT = re.compile(r"(^|/)skills/[^/]+/scripts/")
 SCOPE_WORDS = {"chung": "shared", "shared": "shared", "riêng": "project", "rieng": "project",
                "project": "project"}
 PLAIN = re.compile(r"^[a-z][a-z0-9._-]*$")
+# The hook answers for the operator, so it reads only commands that shlex and bash cannot
+# read differently: no quotes, "#", "$", "\\", separators or redirection.
+HOOK_SAFE = re.compile(r"^[A-Za-z0-9_ ./:=,@+-]+$")
 HARMLESS_REDIRECT = re.compile(r"\s*\d?>>?\s*(/dev/null|&[12])|\s*&>\s*/dev/null")
 SEPARATORS = {"&&", "||", ";", "|", "&", ";;", "|&"}
 
@@ -184,6 +188,8 @@ def cmd_seed():
             return
         target = os.path.join(d, ".claude", "settings.local.json")
         settings = read_json(target, {})
+        if not editable(settings):
+            return
         allow = settings.setdefault("permissions", {}).setdefault("allow", [])
         missing = [r for r in rules if r not in allow]
         if missing:
@@ -303,6 +309,8 @@ def matches(rule, patterns):
     m = re.fullmatch(r"Bash\((.*):\*\)", rule)
     if not m:
         return False
+    if "Bash" in patterns:
+        return True
     cmd = m.group(1)
     for a in patterns:
         am = re.fullmatch(r"Bash\((.*)\)", a)
@@ -406,13 +414,14 @@ def shared_script_approved(data):
     """True when a Bash prompt is exactly one run of a shared script with approved content.
 
     Any project or worktree counts: the script is looked up by its path from the git root
-    of the hook's cwd. Compound commands, redirection and denied rules never qualify.
+    of the hook's cwd. A command with any character outside HOOK_SAFE, or a rule that a
+    deny or ask rule covers, never qualifies.
     """
     tin, cwd = data.get("tool_input"), data.get("cwd")
     if data.get("tool_name") != "Bash" or not isinstance(tin, dict) or not isinstance(cwd, str):
         return False
     command = tin.get("command")
-    if not isinstance(command, str) or any(c in command for c in "<>"):
+    if not isinstance(command, str) or not HOOK_SAFE.match(command):
         return False
     segs = segments(command)
     hit = bash_rule(segs[0], cwd) if segs and len(segs) == 1 else None
@@ -422,10 +431,9 @@ def shared_script_approved(data):
     root = project_root(cwd)
     if not root or not full.startswith(root + "/"):
         return False
-    denied = settings_rules(USER_SETTINGS, "deny")
-    for name in ("settings.json", "settings.local.json"):
-        denied += settings_rules(os.path.join(root, ".claude", name), "deny")
-    return not matches(hit[1], denied) and approved(load_store(), prefix, full[len(root) + 1:], full)
+    files = [USER_SETTINGS] + [os.path.join(root, ".claude", n) for n in ("settings.json", "settings.local.json")]
+    held = [r for f in files for key in ("deny", "ask") for r in settings_rules(f, key)]
+    return not matches(hit[1], held) and approved(load_store(), prefix, full[len(root) + 1:], full)
 
 
 def sync_project(root, accept=()):
@@ -445,6 +453,8 @@ def sync_project(root, accept=()):
             store_add(store, e["prefix"], rel, full)
     target = os.path.join(root, ".claude", "settings.local.json")
     settings = read_json(target, {})
+    if not editable(settings):
+        die(f"{target}: permissions or permissions.allow has an unexpected type; fix it by hand, then run sync again")
     allow = list(settings_rules(target, "allow"))
     denied = settings_rules(USER_SETTINGS, "deny") + settings_rules(target, "deny") + \
         settings_rules(os.path.join(root, ".claude", "settings.json"), "deny")
@@ -464,6 +474,8 @@ def sync_project(root, accept=()):
         write_json(target, settings)
         ignore_local_settings(root)
     store["synced"][root] = want
+    for gone in [k for k in store["synced"] if not os.path.isdir(k)]:
+        del store["synced"][gone]  # a removed worktree
     if not want:
         del store["synced"][root]
     if json.dumps(store, sort_keys=True) != before_store:
@@ -501,6 +513,12 @@ def backup_settings():
     shutil.copy2(real, f"{real}.bak-permission-suggest-{time.strftime('%Y%m%d-%H%M%S')}")
     for old in sorted(glob.glob(f"{real}.bak-permission-suggest-*"))[:-KEEP_BACKUPS]:
         os.remove(old)
+
+
+def editable(settings):
+    """True when a settings file has the shape whose allow list this script can extend."""
+    perms = settings.get("permissions", {}) if isinstance(settings, dict) else None
+    return isinstance(perms, dict) and isinstance(perms.get("allow", []), list)
 
 
 def settings_rules(path, key):

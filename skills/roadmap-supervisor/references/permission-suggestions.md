@@ -112,13 +112,15 @@ worktree asks to run a shared script, the hook allows it without a dialog if all
 hold:
 
 - the Bash command is exactly one run of the script: `<interpreter> <script> [args]` or
-  `<script path> [args]`. A compound command, a pipe, any redirection (`2>/dev/null`
-  included), `cd … &&`, substitution or a `VAR=…` prefix gets the dialog as usual;
+  `<script path> [args]`, written only with letters, digits, spaces and `_ . / : = , @ + -`.
+  Anything else gets the dialog as usual: a compound command, a pipe, any redirection
+  (`2>/dev/null` included), `cd … &&`, a `VAR=…` prefix, and any quote, `#`, `$`, `\` or
+  `~`, because the hook must never read a command differently from bash;
 - the script's path from the git root of the session's cwd (a worktree root counts) and
   its interpreter match a stored shared rule, and its current content is one of the
   approved copies;
-- no deny rule in `~/.claude/settings.json` or the project's `.claude/settings.json` or
-  `.claude/settings.local.json` covers it.
+- no deny or ask rule in `~/.claude/settings.json` or the project's `.claude/settings.json`
+  or `.claude/settings.local.json` covers it. A bare `Bash` rule covers every command.
 
 The hook writes no settings file. A script with other content gets the dialog; `sync`
 below shows how to compare and approve it.
