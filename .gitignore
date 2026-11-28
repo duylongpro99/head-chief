@@ -17,3 +17,6 @@ __pycache__/
 # Remotion intro video: dependencies and scratch renders (source lives in video/src)
 video/node_modules/
 video/out/
+
+# roadmap-supervisor: shared script approvals of this machine (rules and script copies)
+skills/roadmap-supervisor/shared-allow/
