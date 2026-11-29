@@ -15,8 +15,10 @@
 #   the managed-session skill's create-session.sh and stop-session.sh, searched in
 #   $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills, ~/.agents/skills) and
 #   checks each role skill of references/role-skill-map.md in <project>/.claude/skills or
-#   ~/.claude/skills. Prints the paths to record in Config and each missing role skill.
-#   Exits 1 only when Herdr or a script is missing; a missing role skill is a warning.
+#   ~/.claude/skills. Prints the paths to record in Config, the absolute session directory
+#   (the folder create-session.sh must run from: a new session takes the current directory and
+#   sees only the skills installed there) and each missing role skill.
+#   Exits 1 only when the project folder, Herdr or a script is missing; a missing role skill is a warning.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
@@ -59,7 +61,10 @@ SCAN="$HERE/secret-scan.sh"
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
-[ -d "$DIR" ] || die "no such folder: $DIR"
+if [ ! -d "$DIR" ]; then
+  [ "$cmd" = preflight ] || die "no such folder: $DIR"
+  echo "FAIL: no such project folder: $DIR"; echo "RESULT: PREFLIGHT FAIL; tell the operator and stop"; exit 1
+fi
 DIR="$(cd "$DIR" && pwd -P)"
 CHECK="$DIR/.check"
 
@@ -109,6 +114,7 @@ cmd_preflight() {
   for s in "$PW" "$SELF" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
     if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
   done
+  echo "Session directory: $proj  (run create-session.sh from here)"
   [ -n "$ms" ] || { echo "FAIL: managed-session skill not installed (no executable scripts/create-session.sh and stop-session.sh under \$MANAGED_SESSION_DIR, $proj/.claude/skills, ~/.claude/skills or ~/.agents/skills)"; fails=1; }
   echo "Role skills:"
   for name in $(grep -oE '`/[A-Za-z0-9_-]+`' "$map" | tr -d '`/' | awk '!seen[$0]++'); do

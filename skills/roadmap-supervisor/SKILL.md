@@ -30,7 +30,7 @@ In this file, `<dir>` is the supervisor folder, and `pending-watch.sh`, `supervi
 
 ## Sessions are started by `managed-session`
 
-Start every session with its `create-session.sh --p-name <n> --s-name <n> --model <m>` and stop it with `stop-session.sh <pane-id>`. Read its SKILL.md; do not hand-roll `herdr` launches.
+Start every session with `create-session.sh`, run from the session directory (see "Briefs and dispatch"), and stop it with `stop-session.sh <pane-id>`. Read its SKILL.md; do not hand-roll `herdr` launches.
 
 ## Resume: every wake-up, compaction or restart
 
@@ -100,7 +100,7 @@ this conversation. A brief is a file written with the Write tool. It names one j
 context, numbered work, exact checks, the write scope and forbidden paths (always the
 supervisor folder), and a closing report that cites a commit SHA for every claim.
 
-Start the session with `create-session.sh --p-name <name> --s-name <name> --model <model>`; choose the model by "Model tier for a task" in `references/role-skill-map.md`.
+Start the session with `(cd <session dir> && <create-session.sh> --p-name <name> --s-name <name> --model <model>)`, `<session dir>` from Config: a new session takes the current directory and sees only the skills installed there. Choose the model by "Model tier for a task" in `references/role-skill-map.md`.
 `<pane-id>` is the ID it prints (e.g. `wC:pBE`), not the session name. Record it in
 `sessions.md`. Dispatch is one line:
 

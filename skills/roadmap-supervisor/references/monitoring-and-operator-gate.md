@@ -33,7 +33,7 @@ Never schedule short wake-ups to poll a session that will message you.
    below). A chat message that confirms an `A<n>` action: "Operator actions" below.
 3. `ListAgents` and `herdr pane list`: which sessions are alive, which panes are open.
 4. For a session that has not reported: `herdr agent get <pane>` then
-   `herdr pane read <pane> --source recent-unwrapped`. A session stuck on an
+   `herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25`. A session stuck on an
    interactive prompt: answer it through SendMessage or `herdr pane run`, and fix the
    brief rule that let it block. A session that has ended its turn (`idle` or `done`), is `unknown`, is gone or cannot continue: follow
    "Sessions that do not report" below.
@@ -67,7 +67,9 @@ it shows which of the two it is.
 --until working --until blocked --timeout 15000`) exits 0 and prints `"agent_status":"working"` when the
 session started on the brief, or `"blocked"` when it accepted the text and then stopped at
 a prompt (handle that as step 4 of the wake-up list above). It sends the text and Enter together, so nothing is left
-typed but unsubmitted. When it exits with an error instead:
+typed but unsubmitted. Herdr returns `agent_prompt_stalled` when the session has not turned
+`working` or `blocked` within a fixed 5 seconds; `--timeout` is only an upper bound. When it
+exits with an error instead:
 
 1. `agent_blocked`: the pane sits at an approval or question dialog and nothing was sent.
    Read the pane with `herdr pane read <pane> --source recent-unwrapped`, tell the operator
@@ -76,9 +78,12 @@ typed but unsubmitted. When it exits with an error instead:
 2. `agent_prompt_stalled` or `timeout`: the text may still have been delivered, so do not
    send it again yet. Run `herdr agent get <pane>`; if it says `working`, the dispatch
    started.
-3. If it is not working, read the pane with `herdr pane read <pane> --source
-   recent-unwrapped`. If the pane shows the dispatch text, do not send it again; go to
-   step 5.
+3. If it is not working, read the pane without its blank lines:
+   `herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25`.
+   - If it shows `Unknown command: /<skill>`, do not send it again: the session opened in a
+     folder without that skill. Stop it with `stop-session.sh <pane-id>`, check `session dir`
+     in Config, open the session again from there and dispatch once.
+   - If it shows the dispatch text, do not send it again; go to step 5.
 4. If the pane shows no trace of the dispatch text and the `sessions.md` row does not say
    "dispatch resent", run the same dispatch command once more and write "dispatch resent
    <date time>" in the row. Exit 0 means it started.
