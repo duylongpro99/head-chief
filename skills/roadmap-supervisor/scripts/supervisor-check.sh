@@ -244,7 +244,7 @@ cmd_resume() {
   if [ "${PAUSED:-0}" -eq 1 ]; then
     add_do "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
   fi
-  add_do "Continue with \"On each wake-up or message\" in references/monitoring-and-operator-gate.md (read it first if its text is not in this conversation)."
+  add_do "Continue with \"On each wake-up or message\" in references/monitoring-loop.md (read it first if its text is not in this conversation)."
   echo "DO now, in order:"
   printf '%s\n' "${do_lines[@]}"
   if [ -f "$HERE/resume-rules.txt" ]; then
@@ -431,7 +431,7 @@ cmd_accept() {
   if [ "${#fails[@]}" -gt 0 ]; then
     rm -f "$CHECK/pending/$item"
     echo "RESULT: FAIL (${#fails[@]}). $item is NOT done. Nothing was recorded."
-    echo "Next: follow \"A report that fails a check\" in references/monitoring-and-operator-gate.md."
+    echo "Next: follow \"A report that fails a check\" in references/monitoring-loop.md."
     exit 1
   fi
   local newv="$head"
@@ -443,7 +443,7 @@ cmd_accept() {
   echo "  1. Compare every EVIDENCE line above with what the report claims about it. A mismatch fails the report."
   echo "  2. Do the checks the script cannot do: a config value read from the real file, the test count against the baseline, the roadmap row or phase status, worktree and branch removed, processes stopped."
   echo "  3. Only when all of that holds: $(q "$SELF") confirm $(q "$DIR") $(q "$item")"
-  echo "  If something does not hold, do not confirm: follow \"A report that fails a check\" in references/monitoring-and-operator-gate.md."
+  echo "  If something does not hold, do not confirm: follow \"A report that fails a check\" in references/monitoring-loop.md."
 }
 
 cmd_confirm() {

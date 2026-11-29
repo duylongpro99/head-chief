@@ -1,7 +1,7 @@
 # Start
 
 Run these steps once, in order, when no `state.md` exists for this work. `<dir>` is the supervisor folder; "the reference" is
-`references/monitoring-and-operator-gate.md`. After a compaction in the middle of Start,
+`references/monitoring-loop.md`. After a compaction in the middle of Start,
 Resume in SKILL.md sends you back here for the steps that still have a `TBD` in Config.
 
 1. Run `<this skill>/scripts/supervisor-check.sh preflight <project path>` as one command, alone; do not write your own `ls`, `test -x` or `git` probes for these checks. It checks `HERDR_ENV=1`, resolves the script paths and checks the role skills. If it prints `PREFLIGHT FAIL`, tell the operator each `FAIL` line and stop.
@@ -20,7 +20,7 @@ Resume in SKILL.md sends you back here for the steps that still have a `TBD` in 
 9. Run `pending-watch.sh init <dir> --session <this session's name>`. It creates the live ledger `~/supervisor/<project>--<session>.md`, where the operator answers every project's questions, and writes its path to `<dir>/ledger.path`. Do not create a `pending-decisions.md` in the project. If `init` cannot write `~/supervisor`, run `/add-dir ~/supervisor`, or ask the operator to run `~/personal/head-chief/install.sh --sync-settings`; a running session picks up the new access without a restart.
 10. Start `pending-watch.sh watch <dir>` with `run_in_background`. It calls no model: it badges this Herdr tab `⏳N`, sends notifications, and exits when the operator edits the ledger, which wakes you. Its PID is in `<dir>/.pending-state/pid`; do not track it in `sessions.md`.
 11. If the watcher says `terminal-notifier` is not found, tell the operator once that `brew install terminal-notifier` adds desktop notifications that open the ledger when clicked.
-12. Read `references/monitoring-and-operator-gate.md` in full.
+12. Read `references/monitoring-loop.md` and `references/operator-gate.md` in full.
 13. Look for the project's post-merge steps in its CLAUDE.md, AGENTS.md or contributor docs, and record them in `state.md` Config.
 14. Ask the operator through the operator gate (SKILL.md), one ledger item per decision, skipping a decision that already has an OPEN item in `pending-watch.sh list <dir>` (record its answer instead of asking again): which model workers use for each tier, strongest, default and cheaper (see "Model tier for a task" in `references/role-skill-map.md`; you choose the tier per task, the operator chooses the models), how many sessions may run in parallel (recommend 3), the post-merge steps if step 13 found none, and the test command if step 6 found none. Record the answers in Config. When the test command is answered, also run `supervisor-check.sh setup <dir> --repo <project path> --main <main branch> --test '<test command>'`, or `accept` keeps skipping the tests. If an answer has not come yet, do step 15, write the loop prompt into Config (step 16), then pause as "Stopping the loop" in the reference says: write "loop: paused" in Config, stop the loop if it is running, and end the turn. The watcher's exit or the operator's chat message wakes you. Open no session while a model or the cap is `TBD`, and do not run `close`.
 15. Tell the operator, in their language, the order you will run and the gates that need them.

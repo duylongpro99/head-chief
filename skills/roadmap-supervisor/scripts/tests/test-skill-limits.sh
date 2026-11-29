@@ -28,6 +28,13 @@ done
 n="$(cat "$SKILL/SKILL.md" "$SKILL/references/brief-template.md" | grep -c 'herdr agent prompt <pane[^>]*> ".*" --wait --until working')"
 [ "$n" -ge 2 ]; check "the dispatch line waits for the working state" $? "found in $n of 2 files"
 
+# Finish has one numbered list, in the loop reference; SKILL.md only points to it.
+finish="$(awk '/^\*\*Finish\.\*\*/ { on = 1 } on && /^Never report/ { exit } on' "$SKILL/references/monitoring-loop.md")"
+printf '%s\n' "$finish" | grep -q 'permission-suggestions\.md'; check "the Finish list names the permission step" $? "no permission-suggestions.md in the Finish block of references/monitoring-loop.md"
+
+! awk '/^## / { on = ($0 ~ /^## Stopping and cleanup/) } on' "$SKILL/SKILL.md" | grep -q 'pending-watch.sh close'
+check "SKILL.md has no numbered Finish list of its own" $? "\"Stopping and cleanup\" names pending-watch.sh close; keep the steps in references/monitoring-loop.md"
+
 # The lessons register lives in the repository, not in an installed copy of the skill.
 LESSONS="$SKILL/../../docs/roadmap-supervisor-lessons.md"
 if [ -f "$LESSONS" ]; then

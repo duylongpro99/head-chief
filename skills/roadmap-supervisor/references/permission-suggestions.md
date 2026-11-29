@@ -6,8 +6,8 @@ run it and apply the answer.
 
 ## Setup (operator, once per machine)
 
-The feature needs two hooks in `~/.claude/settings.json`. Do not install them yourself:
-changing the operator's settings is their decision. If they are missing, the log stays empty
+The feature needs two hooks in `~/.claude/settings.json`. The operator installs them:
+changing their settings is their decision, not the supervisor's. If they are missing, the log stays empty
 and `suggest` prints nothing. Mention that once in the final report and show this snippet:
 
 ```json
@@ -129,7 +129,7 @@ below shows how to compare and approve it.
 ### `sync`, for a machine without the hook (operator)
 
 The operator runs this in a repo before starting a session there. Do not run it for them
-in a repo they did not name, and never run `--accept` yourself: approving new script content
+in a repo they did not name, and leave `--accept` to them: approving new script content
 is their decision.
 
 ```bash

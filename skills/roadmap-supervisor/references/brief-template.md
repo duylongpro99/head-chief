@@ -67,7 +67,7 @@ Dispatch:
 ```bash
 herdr agent prompt <pane> "/<skill> Read the brief at <abs-path> and follow it exactly. You are session <name>; the supervisor session is <supervisor>." --wait --until working --until blocked --timeout 15000
 # exit 0 with "agent_status":"working" means it started; on an error do not resend,
-# follow "Dispatch did not start" in monitoring-and-operator-gate.md
+# follow "Dispatch did not start" in monitoring-loop.md
 ```
 
 ## Real briefs this template was checked against
