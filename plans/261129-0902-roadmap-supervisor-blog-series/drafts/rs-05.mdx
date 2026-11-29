@@ -1,6 +1,6 @@
 ---
 title: "Sổ phình to và rải rác: lưu trữ, ghi CAS và thư mục chung"
-description: "Sổ quyết định không bao giờ xóa mục và mỗi dự án giữ một sổ riêng. Cách sửa: lệnh answers, kho lưu trữ, mọi lần ghi bằng compare-and-swap, một thư mục ~/supervisor chung; review chặn bốn đường mất dữ liệu."
+description: "Cuốn sổ quyết định cứ dài ra mãi, và mỗi dự án lại giữ một cuốn riêng. Phần này kể cách mình tách câu đang chờ khỏi hồ sơ cũ, gom sổ về một thư mục chung, và bắt script nhường khi mình đang sửa sổ."
 date: "2026-11-22"
 kind: blueprint
 series: roadmap-supervisor
@@ -10,118 +10,102 @@ tags: ["claude-code", "agent-skills", "roadmap-supervisor", "concurrency"]
 
 <Callout label="Đọc nhanh">
 
-Sổ quyết định cấm xóa mục, nên giám sát viên đọc lại cả những câu đã trả lời từ lâu, và người vận hành phải đi qua từng repo để trả lời. Cách sửa: `answers` chỉ in câu trả lời mới, `record` chuyển mục đã xong sang kho lưu trữ, mọi lần ghi dùng compare-and-swap, và sổ của mọi dự án nằm chung ở `~/supervisor`. Review tìm ra bốn đường mất dữ liệu trước khi merge. Test của watcher: 30 → 35 → 36.
+Sổ quyết định không bao giờ được xoá mục, nên giám sát viên mỗi lần thức dậy lại đọc cả những câu đã trả lời từ lâu. Còn mình thì muốn trả lời mấy dự án là phải đi qua từng repo. Mình tách câu đang chờ khỏi hồ sơ cũ, gom mọi sổ về một thư mục chung, và bắt script nhường mỗi khi mình vừa lưu sổ. Review chặn được bốn đường làm mất câu trả lời trước khi merge.
 
 </Callout>
 
-*Số và trích dẫn trong bài lấy từ PR #8, #9, #10 của repo head-chief (merge ngày 2026-11-22), plan và báo cáo thử thật của đợt sổ chung, và journal cùng ngày.*
+## Sổ càng dài, giám sát viên càng đọc nhiều
 
-## Vấn đề
+Ở phần 2, sổ quyết định có luật không bao giờ xoá mục, để không câu hỏi nào biến mất. Cái giá là mỗi lần thức dậy, giám sát viên đọc sổ từ đầu tới cuối, kể cả những câu đã trả lời từ lâu. Sổ càng dài, mỗi lần càng tốn.
 
-Một giám sát viên thức dậy để xem có câu trả lời mới không. Nó đọc `pending-decisions.md` từ đầu tới cuối, kể cả những mục đã trả lời từ lâu, vì định dạng sổ cấm xóa mục. Sổ càng dài, mỗi lần thức dậy càng tốn.
+Phía mình thì ngược lại: mỗi dự án giữ sổ riêng trong repo của nó, nên trả lời giám sát viên ở nhiều dự án nghĩa là mở từng repo một.
 
-Phía người vận hành gặp vấn đề ngược lại: mỗi dự án có sổ riêng trong repo của nó. Trả lời giám sát viên ở nhiều dự án nghĩa là phải mở từng repo.
+Cuốn sổ đang làm hai việc: hàng đợi câu đang chờ và hồ sơ mọi câu đã hỏi. Hàng đợi cần ngắn, hồ sơ cần đủ; gộp một file thì một bên chịu thiệt.
 
-Có thêm một rủi ro nhỏ hơn: khi mục cũ được dọn đi, số `D<n>` có thể bị dùng lại, và một câu trả lời cũ có thể bị ghép nhầm vào câu hỏi mới.
+## Tách hàng đợi khỏi hồ sơ
 
-## Vì sao
+Mình thêm vào script quản lý sổ một lệnh chỉ in những câu đang mở đã có câu trả lời, và một lệnh in mỗi câu đang mở một dòng. Nhận câu trả lời xong, giám sát viên ghi lại nó đến từ file hay từ khung chat, rồi chuyển mục sang một file lưu trữ nằm cạnh sổ. Sổ chính chỉ còn việc dở.
 
-Sổ ở phần 2 làm hai việc cùng lúc: hàng đợi các câu đang chờ và hồ sơ của mọi câu đã hỏi. Hàng đợi cần ngắn, hồ sơ cần đủ. Gộp chung một file thì một trong hai phải chịu thiệt.
+Dọn mục đi thì số câu hỏi có thể bị dùng lại, và câu trả lời cũ ghép nhầm vào câu hỏi mới. Nên câu hỏi mới lấy số cao nhất của cả sổ lẫn kho lưu trữ rồi cộng một.
 
-Sổ cũng có hai người ghi, giám sát viên và người vận hành, mà người vận hành ghi bằng editor, không qua script nào. Bất kỳ lệnh nào dọn hay chuyển mục cũng có thể ghi đè một lần lưu vừa xong của người vận hành.
+Khó hơn là sổ có hai người ghi: giám sát viên qua script, mình qua editor. Script đọc sổ, sửa, rồi ghi đè; nếu đúng lúc đó mình vừa lưu một câu trả lời, nó mất mà không ai hay. Nên mọi lần script ghi vào sổ đều kiểu compare-and-swap, nghĩa là "chỉ ghi khi file vẫn y như lúc đọc".
 
-## Cách giải quyết
+<Stepper label="Một lần ghi có kiểm" caption="Hình 1. Script chỉ ghi khi sổ không đổi kể từ lúc nó đọc; nếu đã đổi thì nhường." wide>
 
-Ba PR trong cùng ngày tách hàng đợi khỏi hồ sơ và đưa sổ về một chỗ:
-
-- `answers` chỉ in mục OPEN đã có câu trả lời; `list` in một dòng cho mỗi mục OPEN. Giám sát viên không cần đọc cả sổ nữa.
-- `record <dir> D<n> file|chat [text]` đóng dấu câu trả lời và chuyển mục sang `pending-decisions.archive.md`.
-- `add` đánh số sau `D<n>` cao nhất của cả sổ lẫn kho lưu trữ, nên số không bao giờ bị dùng lại.
-- Sổ sống ở `~/supervisor/<project>--<session>.md`. `init` tạo sổ, ghi đường dẫn vào `<dir>/ledger.path` và di chuyển sổ kiểu cũ; `close` đưa sổ về dự án thành `pending-decisions.final.md`.
-- `install.sh --project` cấp quyền `~/supervisor` trong `.claude/settings.local.json` của repo; `--sync-settings [--scan DIR]` bù cho các repo đã dùng skill, và chạy lại không đổi gì.
-- Thư mục không có git cũng dùng được: gốc là thư mục chứa `.claude`, và `init` đặt tên dự án theo thư mục gần nhất chứa `.claude`, không bao giờ là `$HOME`.
-
-Đợt này không dùng hook của Claude Code. Lưu file trong editor không sinh sự kiện tool nào, và lần thoát `user-edit` của watcher đã đánh dấu đúng thời điểm đó.
-
-Mọi lần ghi vào sổ đi qua compare-and-swap:
-
-<Stepper label="Một lần ghi compare-and-swap" caption="Hình 1. Script chỉ ghi khi sổ không đổi kể từ lúc nó đọc." wide>
-
-<Diagram viewBox="0 0 720 170" label="Snapshot, dựng nội dung, so sánh, ghi hoặc thoát 3">
+<Diagram viewBox="0 0 720 170" label="Chụp lại sổ, dựng bản mới, so với file hiện tại, rồi ghi hoặc nhường">
   <rect class="box s-snap" x="10" y="40" width="140" height="50" rx="6" />
-  <text class="name s-snap" x="80" y="70" text-anchor="middle">Snapshot</text>
+  <text class="name s-snap" x="80" y="70" text-anchor="middle">Chụp lại sổ</text>
   <path class="line" d="M150 65 L180 65" />
   <rect class="box s-build" x="180" y="40" width="140" height="50" rx="6" />
-  <text class="name s-build" x="250" y="70" text-anchor="middle">Dựng nội dung</text>
+  <text class="name s-build" x="250" y="70" text-anchor="middle">Dựng bản mới</text>
   <path class="line" d="M320 65 L350 65" />
   <rect class="box s-compare" x="350" y="40" width="140" height="50" rx="6" />
-  <text class="name s-compare" x="420" y="70" text-anchor="middle">So sánh</text>
+  <text class="name s-compare" x="420" y="70" text-anchor="middle">So lại file</text>
   <path class="line s-write" d="M490 65 L540 40" />
   <rect class="box s-write" x="540" y="15" width="170" height="50" rx="6" />
   <text class="name s-write" x="625" y="45" text-anchor="middle">Ghi</text>
   <path class="line s-exit" d="M490 65 L540 115" />
   <rect class="box s-exit" x="540" y="95" width="170" height="50" rx="6" />
-  <text class="name s-exit" x="625" y="125" text-anchor="middle">Thoát 3</text>
+  <text class="name s-exit" x="625" y="125" text-anchor="middle">Nhường</text>
 </Diagram>
 
-<Step title="Chụp snapshot" show="s-snap">
+<Step title="Chụp lại sổ" show="s-snap">
 
-Script đọc sổ và giữ lại bản đang có.
-
-</Step>
-
-<Step title="Dựng nội dung mới" show="s-build">
-
-Từ snapshot, script dựng nội dung mới: đóng dấu câu trả lời, bỏ mục đã xong khỏi sổ, thêm mục đó vào kho lưu trữ.
+Script đọc sổ và giữ lại đúng bản nó vừa thấy.
 
 </Step>
 
-<Step title="So sánh với file hiện tại" show="s-compare">
+<Step title="Dựng bản mới" show="s-build">
 
-Trước khi ghi, script đọc lại file và so với snapshot.
+Từ bản đó, script dựng nội dung mới: ghi nhận câu trả lời, bỏ mục đã xong khỏi sổ, thêm mục ấy vào kho lưu trữ.
+
+</Step>
+
+<Step title="So lại với file" show="s-compare">
+
+Ngay trước khi ghi, script đọc lại file và so với bản đã chụp.
 
 </Step>
 
 <Step title="Ghi" show="s-compare s-write">
 
-File không đổi thì script ghi nội dung mới.
+Không có gì đổi thì script ghi bản mới.
 
 </Step>
 
-<Step title="Hoặc thoát 3" show="s-compare s-exit">
+<Step title="Hoặc nhường" show="s-compare s-exit">
 
-Người vận hành đã lưu ở giữa thì script không ghi gì và thoát với mã 3. Lần lưu của người vận hành được giữ nguyên.
+Nếu mình đã lưu sổ ở giữa chừng, script không ghi gì cả và thoát với một mã riêng. Lần lưu của mình được giữ nguyên.
 
 </Step>
 
 </Stepper>
 
-## Kiểm chứng
+Cách này biến "người vận hành vừa lưu" từ một ca hiếm thành một lối ra có tên hẳn hoi. Khi người và script cùng ghi một file, script phải là bên nhường.
 
-Review trước khi merge tìm ra bốn đường mất dữ liệu, đều nằm ở chỗ một mục chuyển giữa sổ và kho lưu trữ:
+## Một thư mục chung cho mọi sổ
 
-| Đường mất dữ liệu | Cách sửa |
+Để khỏi đi qua từng repo, mọi sổ giờ nằm chung trong `~/supervisor`, mỗi giám sát viên một file đặt theo tên dự án và tên phiên. Lúc khởi động, giám sát viên tạo sổ ở đó, để lại trong thư mục làm việc một ghi chú chỉ đường, và chuyển sổ kiểu cũ sang nếu có. Lúc kết thúc, sổ về lại dự án làm bản cuối, để hồ sơ vẫn đi cùng repo.
+
+Sổ nằm ngoài repo nên bộ cài của skill cấp quyền thư mục này trong cấu hình riêng từng repo, có chế độ quét bù cho repo đã dùng skill, chạy lại thì không đổi gì. Thư mục làm việc không có git cũng dùng được: gốc là thư mục gần nhất có cấu hình Claude Code, và tên dự án không bao giờ lấy theo thư mục nhà.
+
+Mình không dùng hook của Claude Code: lưu file trong editor không sinh sự kiện nào cho hook nghe, và watcher đã có lối thoát đánh dấu đúng lúc mình sửa sổ.
+
+## Review tìm ra bốn chỗ mất câu trả lời
+
+Test từng bước đều qua, nhưng review trước khi merge vẫn tìm ra bốn đường mất dữ liệu, đều ở lúc một mục đi giữa sổ và kho:
+
+| Chuyện có thể xảy ra | Cách chặn |
 |---|---|
-| `record` bỏ câu trả lời khi mục chưa có dòng `Answer:` | Giữ câu trả lời khi thiếu dòng đó |
-| Khởi động lại sau `close` mở một sổ rỗng; mục OPEN của sổ cuối bị bỏ qua và số có thể trùng kho lưu trữ | `init` đưa sổ đã đóng trở lại, không dùng lại số |
-| Hai thư mục giám sát cùng tên `--session` trong một dự án trỏ cùng một file chung | `init` từ chối tên phiên đã dùng |
-| Bản cũ trong kho lưu trữ có thể thắng một câu trả lời khác trong sổ | `record` từ chối khi kho đã có mục đó với câu trả lời khác |
+| Mục chưa có dòng trả lời, ghi nhận xong thì câu trả lời biến mất | Giữ câu trả lời cả khi thiếu dòng đó |
+| Khởi động lại sau khi đóng sổ thì mở ra sổ trống; câu còn mở trong bản cuối bị bỏ qua, số mới có thể trùng kho | Đưa bản cuối trở lại, không dùng lại số |
+| Hai thư mục giám sát trong một dự án trùng tên phiên, cùng trỏ vào một file chung | Từ chối tên phiên đã dùng |
+| Bản cũ trong kho lặng lẽ thắng một câu trả lời khác trong sổ | Từ chối khi kho đã có mục đó với câu trả lời khác |
 
-| Bộ test | Trước | Sau |
-|---|---|---|
-| `test-pending-watch.sh` | 30 (sổ ở `~/supervisor`) | 35 sau review (PR #8: 35/35), 36 sau PR #10 |
-| `tests/test-install.sh` | 46/46 (PR #8) | 55/55, thêm 9 test cho thư mục không có git (PR #9) |
+Mỗi chỗ sửa kèm một test. Bài học cho mình: khi một mục chuyển giữa hai file, phải thử cả ca "mục thiếu một dòng" và ca "mục đã có ở bên kia", không chỉ ca chuyển suôn sẻ.
 
-Đợt này có một lần thử thật với hai giám sát viên Sonnet 5.5 dưới Herdr, qua 9/9 bước. Phiên đang chạy nhận mục `additionalDirectories` mới mà không cần khởi động lại, sandbox không cần thêm mục nào, giám sát viên dùng `answers` thay vì đọc cả sổ, và lần di chuyển sổ kiểu cũ đưa D2, D3 sang file chung, D1 vào kho lưu trữ.
+Sau đó hai giám sát viên Sonnet thật chạy cả vòng dưới Herdr. Phiên đang chạy nhận quyền thư mục mới không cần khởi động lại, sandbox không cần thêm gì, và giám sát viên dùng lệnh đọc câu trả lời mới thay vì lục cả sổ. Một giám sát viên ghi câu trả lời "lấy từ file" mà kèm thêm chữ; script từ chối, lượt sau nó tự sửa. Rồi mình cấp thư mục chung cho repo nội dung, repo dịch và repo thống kê; chạy bù lần hai không đổi gì.
 
-Một quan sát nhỏ: giám sát viên A gọi `record D1 file` kèm một đoạn text. Script từ chối, vì dạng `file` không nhận text; lượt sau giám sát viên tự sửa.
+## Một dòng chữ không đủ
 
-Sau đó, `~/supervisor` được cấp cho repo nội dung, repo dịch và repo thống kê. Chạy `--sync-settings` lần thứ hai không đổi gì.
-
-## Bài học
-
-Journal của đợt này ghi một bài học về cách viết test: khi một mục chuyển giữa hai file, ma trận test cần ca "mục thiếu một dòng" và ca "mục đã có ở bên kia", không chỉ ca chuyển thuận. Cả bốn đường mất dữ liệu ở trên đều thuộc hai loại đó.
-
-Bài học thứ hai: khi người và script cùng ghi một file, script phải là bên nhường. Compare-and-swap biến "người vận hành vừa lưu" từ một ca hiếm thành một lối thoát có mã riêng.
-
-Phần 6: mục Gotchas trong SKILL.md ghi lại lỗi cũ, nhưng model vẫn có thể bỏ qua một dòng chữ.
+Sổ giờ đã gọn. Nhưng mỗi khi giám sát viên mắc lỗi, mình vẫn chỉ ghi thêm một dòng vào mục Gotchas, danh sách những cái bẫy đã gặp trong file hướng dẫn của skill, mong lần sau nó đọc mà tránh. Model vẫn có thể lướt qua một dòng chữ. Phần 6 kể vì sao danh sách Gotchas không chặn được lỗi lặp, và cách mình chuyển các lỗi đó thành cổng nghiệm thu bằng script.

@@ -23,7 +23,7 @@ Kiểm cuối (2026-11-29) trên body trả về từ `get_post` và preview c�
 
 ## Thứ tự merge cho người vận hành
 
-1. Phần 1 (PR #16): đã merge.
+1. Phần 1 (PR #16): đã merge. Bản viết lại theo giọng kể chuyện nằm ở PR #25 (CI xanh), merge trước hoặc cùng lượt.
 2. Sau đó merge theo `partNo`: PR #17 (phần 2) → #18 → #19 → #20 → #21 → #22 → #23 → #24 (phần 9).
 
 Merge đúng thứ tự này để trang series và liên kết bài trước/bài sau luôn đi theo ngày.
@@ -31,3 +31,4 @@ Merge đúng thứ tự này để trang series và liên kết bài trước/b�
 ## Lịch sử
 
 - 2026-11-29: lần mở đầu tiên bị từ chối vì series `roadmap-supervisor` chưa có trên `main` của cris_blog (PR #16 chưa merge). Sau khi PR #16 merge, phần 2 → 9 được mở thành PR #17 → #24, không có `issues` nào.
+- 2026-11-29 tối: viết lại cả 9 bài theo giọng kể chuyện ngôi "mình", bỏ commit id, số PR, giờ phút và số đo quá chi tiết. Phần 1 mở PR mới #25 từ main; phần 2 → 9 thêm commit vào PR #17 → #24. Body trên nhánh khớp draft cả 9 bài, CI xanh, privacy grep và secret-scan sạch.

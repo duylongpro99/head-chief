@@ -1,6 +1,6 @@
 ---
 title: "Việc tay bị trôi và một mật khẩu bị in ra"
-description: "Bước shell người vận hành phải tự chạy bị báo cáo sau đẩy khỏi màn hình, và một phiên cook in ra một mật khẩu đang dùng thật. PR #16 thêm sổ việc tay A<n> có Check và Rollback, và một cổng secret-scan."
+description: "Một lệnh mình phải tự chạy bị báo cáo sau đẩy khỏi màn hình, rồi một phiên worker in thẳng một mật khẩu thật ra. Phần 8 kể cách mình cho việc tay một cuốn sổ riêng và dựng cổng chặn secret."
 date: "2026-11-28"
 kind: blueprint
 series: roadmap-supervisor
@@ -10,87 +10,72 @@ tags: ["claude-code", "agent-skills", "roadmap-supervisor", "secrets"]
 
 <Callout label="Đọc nhanh">
 
-Hai sự cố cùng một đợt: bước shell người vận hành phải tự chạy chỉ nằm trong chat nên bị báo cáo sau đẩy trôi, và một phiên cook in ra terminal một mật khẩu cơ sở dữ liệu đang dùng thật. PR #16 thêm `operator-actions.md` với mỗi bước là một `A<n>` có `Check:` và `Rollback:`, và `secret-scan.sh` chỉ nêu file, dòng, loại, không bao giờ nêu giá trị. Test của cổng nghiệm thu: 28/28.
+Cùng một đợt, mình gặp hai chuyện khó chịu. Vài lệnh shell chỉ mình chạy được nằm trong khung chat, và báo cáo kế tiếp của worker đẩy chúng trôi mất. Rồi một phiên worker in ra một mật khẩu đang dùng thật. Mình gỡ bằng hai thứ: một cuốn sổ riêng cho việc tay, mỗi việc bắt buộc có cách kiểm và cách lùi; và một cổng quét secret chỉ nói secret nằm ở đâu, không bao giờ nhắc lại giá trị. Cổng đó chặn được nhiều chỗ, nhưng không chặn được tất cả.
 
 </Callout>
 
-*Số và trích dẫn trong bài lấy từ PR #16 của repo head-chief (merge ngày 2026-11-28), file `resume-rules.txt` và sổ bài học `docs/roadmap-supervisor-lessons.md`.*
+## Hai chuyện trong cùng một đợt
 
-## Vấn đề
+Chuyện thứ nhất nghe quen. Giám sát viên đưa mình vài lệnh shell để nối vào một dịch vụ nội bộ, loại lệnh mà chỉ mình chạy được trên máy mình. Lệnh nằm trong chat. Mình chưa kịp chạy thì một worker gửi báo cáo về, giám sát viên bắt đầu lượt mới, và mấy bước đó trôi lên khỏi màn hình. Không ai còn nhắc tới chúng.
 
-Giám sát viên đưa cho người vận hành vài lệnh shell để nối vào một dịch vụ nội bộ, những lệnh mà chỉ người vận hành chạy được. Lệnh nằm trong chat. Báo cáo kế tiếp của worker mở một lượt mới, và các bước đó trôi khỏi tầm nhìn. Đó là sự cố thứ nhất, ghi ở L6 trong sổ bài học.
+Chuyện thứ hai nặng hơn nhiều. Một phiên worker, trong lúc kiểm tra một thứ khác, in thẳng ra một mật khẩu đang dùng thật. Khi giá trị đã hiện ra rồi thì không có cách nào rút lại, chỉ còn cách đổi mật khẩu. Mình đã đổi.
 
-Sự cố thứ hai nặng hơn. Một phiên cook, trong lúc kiểm tra định dạng của nơi lưu mật khẩu, in ra terminal của nó một mật khẩu cơ sở dữ liệu đang dùng thật. Mật khẩu đã được đổi. Sự cố ghi ở L7.
+## Vì sao cách cũ không đủ
 
-## Vì sao
+Chuyện thứ nhất là vấn đề của phần 2 quay lại dưới hình dạng khác. Sổ quyết định giữ được câu hỏi, nhưng một bước tay không phải câu hỏi. Nó là việc mình phải làm, và nó cần thêm hai thứ mà câu hỏi không cần: một cách để biết là đã làm xong, và một cách để lùi lại nếu làm hỏng. Ngoài khung chat, chẳng có chỗ nào giữ loại việc đó.
 
-Sự cố thứ nhất là bài toán của phần 2 lặp lại ở một dạng khác. Sổ quyết định giữ câu hỏi, nhưng một bước tay không phải câu hỏi: nó là việc người vận hành phải làm, cần một cách kiểm là đã xong và một cách lùi nếu hỏng. Không có nơi nào giữ loại việc đó ngoài chat.
+Chuyện thứ hai cho mình thấy giữa một phiên và một secret (mật khẩu, token, khoá) chẳng có gì đứng chắn. Brief không cấm in secret, script không quét nội dung, và mọi thứ chỉ dựa vào việc worker tự biết giữ ý.
 
-Sự cố thứ hai cho thấy không có gì đứng giữa một phiên và một secret. Brief không cấm in secret, script không quét nội dung, và một khi giá trị đã hiện trên terminal thì cách duy nhất là đổi mật khẩu.
+## Một cuốn sổ cho việc tay
 
-## Cách giải quyết
+Mình cho việc tay một cuốn sổ riêng, nằm cạnh sổ quyết định. Mỗi bước được đánh số A1, A2..., ghi rõ lệnh cần chạy, kèm hai dòng bắt buộc: Check (chạy gì để biết đã xong) và Rollback (làm gì nếu hỏng). Thiếu một trong hai dòng đó thì script từ chối ghi. Mình ép như vậy vì một lệnh không có cách kiểm thì "xong" chỉ là cảm giác, còn không có cách lùi thì mình sẽ ngần ngại không dám chạy.
 
-Với việc tay, PR #16 thêm một sổ thứ hai bên cạnh sổ quyết định:
+Ở mỗi lượt, dòng tóm tắt cuối tin nhắn liệt kê các việc tay còn mở trước tiên, trước cả câu hỏi. Script kiểm tra mà giám sát viên chạy mỗi khi quay lại làm việc cũng liệt kê chúng. Khi mình làm xong, mình chỉ cần trả lời kiểu "A1 done", và sổ ghi lại thời gian cùng nguyên văn lời mình nói.
 
-- `pending-watch.sh action-add <dir> --file <path>` lưu một bước thành `A<n>` trong `<dir>/operator-actions.md`, gồm lệnh, một dòng `Check:` và một dòng `Rollback:`, và thêm câu hướng dẫn `Reply: A<n> done`. Thiếu bước, thiếu `Check:` hoặc thiếu `Rollback:` thì từ chối.
-- `action-done <dir> A<n> '<lời người vận hành>'` đánh dấu DONE kèm thời gian và lời nguyên văn của người vận hành.
-- Dòng footer liệt kê việc tay đang mở trước tiên ở mỗi lượt, và `supervisor-check.sh resume` cũng liệt kê.
+## Một cổng chặn secret
 
-Với secret, PR #16 dựng nhiều lớp:
+Với secret, mình dựng nhiều lớp thay vì trông vào một chốt. Lõi là một script quét: thấy chỗ nào giống secret thì nó báo tên file, số dòng và loại secret, tuyệt đối không in giá trị. Một máy quét mà in lại thứ nó tìm thấy thì chính nó thành chỗ lộ mới.
 
-- `scripts/secret-scan.sh` nêu file, dòng và loại của một secret nghi ngờ, theo dạng `<file>:<dòng>: <loại>`, và không bao giờ in giá trị.
-- `supervisor-check.sh accept` fail khi có secret nghi ngờ trong `--report` hoặc trong các dòng commit của phiên thêm vào; `--secret-ok <file>:<line>` bỏ qua một dương tính giả rõ ràng.
-- `add` và `action-add` từ chối nội dung có secret nghi ngờ.
-- Brief có luật không bao giờ in secret, và luật resume 7 nhắc lại mỗi lần giám sát viên thức dậy:
+Script đó được gắn vào ba chỗ có thể lưu secret lại lâu dài. Cổng nghiệm thu từ phần 6 sẽ fail nếu báo cáo của worker hoặc những dòng mà phiên đó commit có thứ giống secret; nếu đó rõ ràng là báo nhầm thì giám sát viên chỉ định bỏ qua đúng dòng đó. Còn sổ quyết định và sổ việc tay thì từ chối ghi nội dung có secret nghi ngờ.
 
-```text title="resume-rules.txt, dòng 7"
-Never print a secret: read it only into a variable inside the command that uses it, pass it by stdin or a 0600 temp file, and report only success or failure.
-```
+Cuối cùng là một luật trong brief, được nhắc lại mỗi lần giám sát viên thức dậy:
 
-PR #16 tự ghi giới hạn của mình: "no script can catch a bare password that a worker prints only to its own terminal. For that case the brief rule is the only guard." Sự cố thứ hai đúng là loại đó. Script chặn được secret đi vào báo cáo, commit và sổ; secret chỉ hiện trên terminal của worker thì chỉ có luật trong brief.
+> "Never print a secret: read it only into a variable inside the command that uses it, pass it by stdin or a 0600 temp file, and report only success or failure."
 
-<ScenarioTabs label="Trước và sau PR #16" caption="Hình 1. Hai sự cố, trước và sau khi có sổ việc tay và cổng secret." wide>
+Nói gọn: đọc secret vào biến ngay trong lệnh dùng nó, truyền đi bằng đường không hiện ra màn hình, và chỉ báo thành công hay thất bại.
 
-<Tab title="(a) Bước tay" result="Bước tay có số, có cách kiểm, có cách lùi, và hiện ở mỗi lượt tới khi xong.">
+<ScenarioTabs label="Trước và sau" caption="Hình 1. Hai chuyện, trước và sau khi có sổ việc tay và cổng chặn secret." wide>
+
+<Tab title="(a) Việc tay" result="Việc tay có số, có cách kiểm, có cách lùi, và hiện ở mỗi lượt cho tới khi mình báo xong.">
 
 | | Trước | Sau |
 |---|---|---|
-| Nơi lưu | Chỉ trong chat | `A<n>` trong `operator-actions.md` |
-| Khi có báo cáo mới | Bị đẩy trôi | Footer liệt kê việc tay đang mở trước tiên |
-| Kiểm và lùi | Không có | Bắt buộc `Check:` và `Rollback:` |
-| Đóng việc | Không có dấu vết | `action-done` kèm thời gian và lời nguyên văn |
+| Nằm ở đâu | Chỉ trong chat | Một mục có số trong sổ việc tay |
+| Khi có báo cáo mới | Bị đẩy trôi | Được liệt kê đầu tiên ở mỗi lượt |
+| Kiểm và lùi | Không có | Bắt buộc có cả hai |
+| Lúc xong | Không để lại dấu vết | Ghi thời gian và lời mình nói |
 
 </Tab>
 
-<Tab title="(b) Secret bị in" result="Secret trong báo cáo, commit hay sổ bị chặn; secret chỉ trên terminal thì luật brief là chốt duy nhất.">
+<Tab title="(b) Secret bị in" result="Secret đi vào báo cáo, commit hay sổ thì bị chặn; secret chỉ hiện trên terminal của worker thì chỉ còn luật trong brief.">
 
 | | Trước | Sau |
 |---|---|---|
-| Báo cáo, commit của phiên | Không gì quét | `accept` fail, chỉ nêu file:dòng:loại |
-| Sổ quyết định, sổ việc tay | Không gì quét | `add`, `action-add` từ chối |
-| Terminal của worker | Không gì chặn | Luật brief và luật resume 7 cấm in |
-| Khi đã lộ | Người vận hành đổi mật khẩu | Vẫn phải đổi; cổng chỉ giảm số chỗ có thể lộ |
+| Báo cáo và commit của worker | Không gì quét | Cổng nghiệm thu fail, chỉ nói file, dòng, loại |
+| Hai cuốn sổ | Không gì quét | Từ chối ghi |
+| Terminal của worker | Không gì chặn | Luật brief cấm in, nhắc lại mỗi lượt |
+| Khi đã lộ | Phải đổi mật khẩu | Vẫn phải đổi; cổng chỉ thu hẹp chỗ có thể lộ |
 
 </Tab>
 
 </ScenarioTabs>
 
-## Kiểm chứng
+## Chỗ script không với tới
 
-| Kiểm tra | Kết quả |
-|---|---|
-| `test-pending-watch.sh` | 41/41 |
-| `test-supervisor-check.sh` | 28/28 |
-| `test-permission-suggest.sh` | 31/31 |
-| `test-skill-limits.sh` | 7/7 |
-| `secret-scan.sh --diff` trên diff của chính PR | Không thấy gì; fixture test được dựng lúc chạy |
+Mình muốn nói thẳng chỗ hở, vì chính bản thay đổi này cũng ghi nó ra: "no script can catch a bare password that a worker prints only to its own terminal. For that case the brief rule is the only guard." Và chuyện thứ hai lại đúng là loại đó. Script chỉ thấy được những gì được lưu lại: báo cáo, commit, sổ. Thứ chỉ thoáng qua trên terminal của một worker thì không script nào nhìn thấy. Ở đó mình chỉ còn một luật ngắn và việc nhắc nó đủ thường.
 
-Vì fixture test được dựng lúc chạy, diff của PR không chứa mẫu secret nào, và máy quét chạy trên chính diff đó sạch. Sổ bài học thêm L6 và L7, mỗi dòng gắn với một test.
+Mình cũng kiểm xem cổng có tự làm lộ gì không. Các mẫu secret giả dùng để test được dựng lúc chạy chứ không nằm sẵn trong code, nên khi cho máy quét chạy trên chính phần thay đổi này, nó sạch. Hai bài học mới được ghi vào sổ bài học, mỗi bài gắn với một test để không âm thầm quay lại.
 
-## Bài học
+## Điều còn lại
 
-Một bước tay cũng là một quyết định chờ người vận hành, chỉ khác là nó cần cách kiểm và cách lùi. Đưa nó vào file với hai dòng bắt buộc đó biến "nhớ chạy lệnh" thành một mục có trạng thái.
-
-Với secret, cổng script chặn được những nơi giá trị có thể lưu lại: báo cáo, commit, sổ. Nơi không lưu lại, như terminal của một worker, thì không script nào thấy. Ở đó chỉ còn một luật đơn giản và được nhắc mỗi lượt: đọc secret vào biến trong chính lệnh dùng nó, và chỉ báo thành công hay thất bại.
-
-Phần 9: SKILL.md đã sát trần 17,000 byte, và một đợt kiểm định skill tìm ra những chỗ trùng lặp và lỗ hổng mà các phiên thật đã gặp.
+Mỗi sự cố như vậy lại thêm vài dòng vào file hướng dẫn chính của skill, và tới đây nó đã sát trần 17,000 byte mà chính mình đặt ra. Phần 9 kể đợt kiểm định skill: tìm ra những chỗ trùng lặp và những lỗ hổng mà các phiên thật đã vấp, để mỗi quy trình chỉ có một chủ và mỗi phép kiểm phải biết fail.

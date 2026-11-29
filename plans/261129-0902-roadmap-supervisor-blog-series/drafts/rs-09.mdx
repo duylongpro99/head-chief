@@ -1,6 +1,6 @@
 ---
 title: "Kiểm định skill: mỗi quy trình một chủ, mỗi phép kiểm phải biết fail"
-description: "Một đợt kiểm định đọc 411 transcript và tìm ra 8 phát hiện: dò đường dẫn tự chế, phiên mở sai thư mục, quy trình có hai bản lệch nhau, phép kiểm eval không thể fail. SKILL.md giảm từ 16,741 xuống 13,935 byte."
+description: "Bài cuối: mình mở lại các phiên thật để soi skill, thấy lỗi nào cũng từ một quy trình viết hai nơi hoặc một bước để model tự đoán, và suýt tin hai phép kiểm không bao giờ fail."
 date: "2026-11-29"
 kind: blueprint
 series: roadmap-supervisor
@@ -10,89 +10,83 @@ tags: ["claude-code", "agent-skills", "roadmap-supervisor", "skill-audit"]
 
 <Callout label="Đọc nhanh">
 
-SKILL.md đã ở 16,741 byte, sát trần 17,000, và các phiên thật lặp lại những lỗi skill không chặn: tự chế lệnh dò đường dẫn lúc Start, mở phiên con sai thư mục, hỏi người vận hành trước khi có sổ. Đợt kiểm định có 8 phát hiện, không lỗi nào làm sai kết quả "done". PR #18 thêm `preflight`, PR #19 cho mỗi quy trình một chủ duy nhất. SKILL.md: 16,741 → 13,935 byte. Hai phép kiểm eval mới ban đầu không thể fail, và review bắt được điều đó.
+Sau tám phần vá, file hướng dẫn của skill đã gần chạm trần độ dài mình tự đặt, mà các phiên thật vẫn vấp lại những lỗi cũ. Mình làm một đợt kiểm định: đọc lại transcript của các lần giám sát thật thay vì chỉ đọc file. Phần lớn lỗi có chung một gốc: một quy trình viết ở hai nơi, hoặc một bước để model tự đoán. Sửa xong, file gọn hẳn lại. Nhưng chính đợt sửa cũng để lọt hai phép kiểm không bao giờ có thể fail, và đó là bài học mình muốn giữ nhất.
 
 </Callout>
 
-*Số và trích dẫn trong bài lấy từ báo cáo kiểm định skill ngày 2026-11-29, PR #18 và PR #19 của repo head-chief (cả hai merge ngày 2026-11-29; PR #19 squash thành commit `02571ae`), plan sửa theo kiểm định và journal cùng ngày.*
+## Soi skill bằng phiên thật
 
-## Vấn đề
+Tới lúc này skill đã qua tám lần vá, lần nào cũng thêm vài dòng. File hướng dẫn chính phình gần sát giới hạn mà chính mình đặt ra để giữ nó đọc được. Mình không muốn vá thêm lần thứ chín theo kiểu cũ, nên lần này làm ngược lại: đọc lại các phiên giám sát thật xem giám sát viên đã vấp ở đâu, rồi mới quyết định sửa gì.
 
-Một giám sát viên chạy `create-session.sh` từ một thư mục con của repo video. Các skill `ak-*` nằm ở `.claude/skills` của repo cha, nên phiên con không thấy chúng. Pane báo `Unknown command: /ak-cook`, `herdr agent prompt` trả `agent_prompt_stalled`. Lần đọc pane đầu tiên bằng `tail -25` chỉ thấy dòng trống, nên giám sát viên gửi lệnh thêm lần nữa.
+Đợt kiểm định ra 8 phát hiện. Tin tốt là không lỗi nào làm sai kết quả "xong": lời hứa đầu tiên từ phần 1 vẫn đứng vững. Tin xấu là các lỗi lặp đi lặp lại theo một kiểu rất quen.
 
-Đó là phát hiện 1 của đợt kiểm định, ghi thành L8 trong sổ bài học. Các phát hiện khác cùng một kiểu, những lỗi mà phiên thật gặp và skill không chặn:
+Lỗi rõ nhất xảy ra ở một thư mục con của repo video. Giám sát viên mở phiên worker ngay tại đó, trong khi các skill mà worker cần lại nằm ở repo cha. Worker không thấy skill nên báo `Unknown command`. Giám sát viên đọc màn hình của worker, chỉ thấy dòng trống, tưởng lệnh chưa tới nên gửi thêm lần nữa. Gửi lại thì đương nhiên vẫn hỏng.
 
-| Chỗ gặp | Điều phiên thật thấy |
-|---|---|
-| Start bước 4 | Skill bảo model tìm script của `managed-session` mà không nói ở đâu. Mỗi lần chạy, model tự chế một lệnh `ls` hay `test -x` qua nhiều đường dẫn, và lệnh thoát 1 khi một thư mục ứng viên vắng, dù mọi script đều có |
-| Câu hỏi lúc Start | Đi thẳng vào hộp thoại lúc 14:26, trước `pending-watch.sh init` lúc 14:27. Hai quyết định không có `D<n>`, `state.md` ghi "operator (dialog, pre-ledger)" |
-| `--timeout 15000` | Không phải giới hạn thật: herdr báo stalled sau 5,000 ms cố định |
-| Danh sách Finish | Có hai bản, trong SKILL.md và trong reference, và lệch nhau: bản reference thiếu bước permission trước `close` và đảo thứ tự |
-| Cả skill | Nhiều quy trình có hai bản diễn đạt; reference giám sát dài 390 dòng, trên ngưỡng 300 |
+## Một quy trình, hai bản
 
-## Vì sao
+Xếp các phát hiện cạnh nhau, mình thấy chúng chia làm hai nhóm.
 
-Phần lớn phát hiện có chung một gốc: một quy trình được viết ở hai nơi, hoặc một bước để model tự đoán. Hai bản thì sớm muộn lệch nhau, và bước để đoán thì mỗi lần chạy model đoán một kiểu.
+Nhóm đầu là bước để model tự đoán. Lúc khởi động, skill bảo giám sát viên đi tìm vài script cần dùng mà không nói tìm ở đâu. Mỗi lần chạy, model tự chế một lệnh dò qua nhiều đường dẫn, và lệnh đó báo lỗi chỉ vì một thư mục ứng viên không có, dù script nào cũng đủ. Một con số timeout trong hướng dẫn trông như giới hạn thật, nhưng công cụ bên dưới thực ra luôn bỏ cuộc sau vài giây cố định.
 
-Đợt sửa còn gặp một giả định sai của chính nó. Hai phép kiểm eval mới không bao giờ có thể fail. Một grader chạy `decisions` trong shell con nơi `$D` không được đặt. Fixture dispatch chạy claude từ chính thư mục phiên, nên thiếu `cd` cũng không lộ ra. Cả hai phép kiểm "qua" vì chúng không đo được điều cần đo, và review mới bắt được.
+Nhóm sau là quy trình viết hai nơi. Danh sách các bước kết thúc có một bản trong file chính và một bản trong tài liệu tham khảo, và hai bản đã lệch nhau: bản tham khảo thiếu bước xử lý quyền trước khi đóng phiên, lại còn đảo thứ tự. Câu hỏi lúc khởi động cũng vậy: sổ quyết định từ phần 2 có rồi, nhưng có lần giám sát viên vẫn hỏi mình thẳng trong hộp thoại trước khi mở sổ, nên hai quyết định không có số trong sổ.
 
-## Cách giải quyết
+Hai bản thì sớm muộn sẽ lệch. Bản ít được đọc hơn lệch trước, và không ai biết cho tới khi một phiên làm theo nó. Bước để đoán thì mỗi lần chạy model đoán một kiểu.
 
-| Phát hiện | Cách sửa | Nguồn |
+<ScenarioTabs label="Trước và sau đợt kiểm định" caption="Hình 1. Hai kiểu lỗi và cách mình gỡ." wide>
+
+<Tab title="(a) Bước để đoán" result="Mỗi bước có một lệnh cố định với kết quả rõ ràng, model không phải đoán.">
+
+| | Trước | Sau |
 |---|---|---|
-| Dò đường dẫn tự chế lúc Start | `supervisor-check.sh preflight <project>` kiểm `HERDR_ENV`, tìm 4 script theo thứ tự cố định, cảnh báo skill vai trò thiếu; thoát 1 chỉ khi thiếu thật | PR #18 |
-| Phiên con mở sai thư mục (1) | `preflight` in `Session directory` tuyệt đối; lệnh tạo phiên chạy `(cd <session dir> && create-session.sh ...)`; gặp `Unknown command: /<skill>` thì dừng và mở lại, không gửi lại; đọc pane bỏ dòng trống | PR #19 |
-| Câu hỏi Start trước sổ (2) | Bước 9 cấm hỏi trước `init`; Start thành 19 bước, từ 17 | PR #19 |
-| Timeout không thật (3) | Ghi rõ cửa sổ stall 5 giây cố định của herdr | PR #19 |
-| Chi phí đọc `state.md` (4) | Chưa làm, chờ số đo | Plan sửa, phase 5 |
-| Finish hai bản (5) và trùng lặp (6) | Tách reference 390 dòng thành `monitoring-loop.md` (271 dòng) và `operator-gate.md` (137 dòng); một danh sách Finish duy nhất, bước permission trước `close`; SKILL.md 16,741 → 13,935 byte | PR #19 |
-| Độ phủ eval mỏng (7) | Hai kịch bản mới `dispatch-unknown-command`, `start-asks-before-ledger`, tổng 5 | PR #19 |
-| Chi tiết của một dự án cụ thể, cảnh báo lint (8) | Xóa câu riêng của dự án; diễn đạt lại hai dòng cho `lint_cruft.py` sạch | PR #19 |
+| Tìm script lúc khởi động | Model tự chế lệnh dò, dễ báo lỗi giả | Một lệnh kiểm trước, chỉ báo lỗi khi thiếu thật |
+| Thư mục mở phiên worker | Nơi giám sát viên đang đứng | Thư mục do lệnh kiểm chỉ ra, nơi thấy đủ skill |
+| Worker báo không biết lệnh | Gửi lại lệnh | Dừng, mở lại phiên ở đúng chỗ |
 
-`preflight` thay lệnh dò tự chế bằng một lệnh có kết quả rõ:
+</Tab>
 
-```text title="supervisor-check.sh preflight"
+<Tab title="(b) Viết hai nơi" result="Mỗi quy trình chỉ còn một chủ, file chính ngắn lại rõ rệt.">
+
+| | Trước | Sau |
+|---|---|---|
+| Danh sách kết thúc | Hai bản lệch nhau | Một bản duy nhất, xử lý quyền trước khi đóng phiên |
+| Tài liệu giám sát | Một file quá dài, ôm hai việc | Tách thành vòng theo dõi và cổng hỏi người vận hành |
+| Câu hỏi lúc khởi động | Có thể hỏi trước khi có sổ | Cấm hỏi trước khi sổ được mở |
+
+</Tab>
+
+</ScenarioTabs>
+
+Lệnh kiểm trước, mình gọi là preflight, thay cả mớ lệnh dò tự chế bằng một câu trả lời dứt khoát. Không chạy trong Herdr thì nó nói thẳng, và bảo giám sát viên dừng lại:
+
+```text title="preflight"
 FAIL: HERDR_ENV is not 1; this skill needs a session inside Herdr
 RESULT: PREFLIGHT FAIL; tell the operator and stop
 ```
 
-## Kiểm chứng
+## Phép kiểm không biết fail
 
-Đợt kiểm định dựa trên bằng chứng từ phiên thật, không chỉ đọc file:
+Để lỗi không quay lại, mình viết thêm hai kịch bản eval, tức là những bài thi nhỏ dựng sẵn tình huống rồi chấm xem giám sát viên xử lý có đúng không: một cho chuyện worker không biết lệnh, một cho chuyện hỏi trước khi có sổ. Chạy thử khô, chưa gọi model, cả hai báo FAIL đúng như thiết kế. Mình đã định tin chúng.
 
-| Bằng chứng | Số đo |
-|---|---|
-| Test script lúc kiểm định | 169/169 (pending-watch 42, permission-suggest 87, supervisor-check 33, skill-limits 7) |
-| Transcript đọc | 411 |
-| Lần gọi skill | 7 trong 7 phiên (2 do người dùng gõ, 5 do model chọn) |
-| Một lần chạy, trung vị | 487 s, 19 lượt, 23 lời gọi tool |
-| Lời gọi Bash | 278 |
+Review bắt được điều mình bỏ sót: cả hai không bao giờ có thể fail theo nghĩa thật. Một phép chấm đọc sổ trong một shell con, nơi biến chỉ đường tới sổ chưa được đặt, nên nó chẳng đọc được gì. Kịch bản kia dựng worker chạy ngay trong thư mục phiên, nên thiếu bước chuyển thư mục cũng không lộ ra. Chúng "đúng" vì không đo được điều cần đo.
 
-Sau khi sửa:
+<SelfCheck question="Một phép kiểm báo FAIL lúc chạy khô thì đã đủ để tin nó chưa?">
 
-| Kiểm tra | Kết quả |
-|---|---|
-| PR #18 `test-supervisor-check.sh` | 33/33; chạy tay trên một dự án nhiều repo thật: `PREFLIGHT PASS`, thoát 0 |
-| PR #19 `test-supervisor-check.sh` | 36/36 trên `main` hôm nay |
-| PR #19 `test-skill-limits.sh`, `test-pending-watch.sh`, `test-permission-suggest.sh` | 9/9, 42/42, 87/87 |
-| shellcheck, `quick_validate.py` | Sạch; 0 lỗi, 0 cảnh báo |
-| `run.sh all --dry` | Cả 5 fixture dựng được, cả 5 FAIL đúng thiết kế |
-| SKILL.md | 182 dòng, 16,741 byte → 162 dòng, 13,935 byte |
+Chưa. FAIL lúc chạy khô chỉ cho biết nó không qua khi chưa có gì. Muốn tin, hãy tự làm một kết quả sai rồi chấm: nó phải fail. Sau đó chấm một kết quả đúng: nó phải qua. Hai phép kiểm trên được sửa và thử lại đúng theo cách đó.
 
-Hai phép kiểm đã sửa được thử theo cách journal đề ra: fail với một kết quả sai làm tay, và qua với kết quả đúng. Eval có model chưa chạy; người vận hành chọn không chạy ở đợt này.
+</SelfCheck>
 
-## Bài học
+Một phép kiểm không thể fail còn tệ hơn không có phép kiểm, vì nó cho mình cảm giác đã được bảo vệ.
 
-Mỗi quy trình chỉ nên có một chủ: một file, một danh sách. Khi hai bản cùng tồn tại, bản ít được đọc hơn sẽ lệch trước, và không ai thấy cho tới khi một phiên làm theo nó.
+## Nhìn lại cả chặng đường
 
-Với eval, bài học trong journal là: trước khi tin một phép kiểm vì `--dry` FAIL, chấm một kết quả sai làm tay và xem nó có fail không. Một phép kiểm không thể fail còn tệ hơn không có phép kiểm, vì nó cho cảm giác đã được bảo vệ.
+Đọc lại chín phần, mình thấy chuyện nào cũng bắt đầu giống nhau: một thứ chỉ nằm trong đầu ai đó, hoặc trong khung chat, rồi bị trôi. Câu hỏi bị trôi nên có sổ quyết định. Watcher có lỗi nên mỗi lỗi có một test. Biết còn câu chờ mà không biết sổ ở đâu nên có thông báo bấm được. Sổ rải rác nên có chỗ chung. Danh sách lỗi cần tránh không chặn được lỗi lặp lại nên thành cổng nghiệm thu bằng script. Hộp thoại quyền lặp lại nên skill học luật cho phép từ log. Việc tay bị trôi và một mật khẩu bị in ra nên có sổ việc tay và cổng chặn secret.
 
-## Điều còn mở
+Mỗi lần, cách gỡ đều là đưa thứ đó ra khỏi trí nhớ và đặt vào một chỗ có chủ: một file, một script, một lệnh kiểm. Đợt kiểm định này chỉ là áp cùng ý đó lên chính skill: mỗi quy trình một chủ, và mỗi phép kiểm phải tự chứng minh nó biết fail.
 
-Series dừng ở đây, nhưng skill thì chưa xong:
+## Điều còn bỏ ngỏ
 
-| Việc còn mở | Vì sao chưa làm |
-|---|---|
-| Phase 5 của plan sửa theo kiểm định: giảm chi phí đọc `state.md` | Chờ số đo của một lần giám sát từ 10 mục trở lên. Lần lớn nhất trước đó có `state.md` 35 KB và `sessions.md` 10 KB, khoảng 11 nghìn token mỗi lần đọc |
-| Eval có model | Tốn token: `run.sh all --model opus --model sonnet` là 6 lượt `claude -p`, người vận hành chưa chọn chạy |
-| Chạy hết bước Finish | Chưa lần nào chạy hết dưới thiết kế hiện tại |
+Series dừng ở đây, nhưng skill thì chưa xong.
+
+Mỗi lần giám sát viên đọc file trạng thái của một lần giám sát dài là tốn khá nhiều token. Mình chưa sửa, vì chưa muốn tối ưu khi chưa có số đo của một lần giám sát đủ lớn. Bộ eval có model thật thì mình vẫn chưa chạy, vì nó tốn token và mình chưa chọn chi cho nó. Còn bước kết thúc, dù giờ chỉ còn một danh sách duy nhất, vẫn chưa lần nào được chạy trọn vẹn từ đầu tới cuối dưới thiết kế mới.
+
+Lời hứa thứ hai từ phần 1, không để gì còn chạy lại, vì thế vẫn chưa được một phiên thật chứng minh. Đó là việc mình sẽ để ý nhất ở lần giám sát tới.
