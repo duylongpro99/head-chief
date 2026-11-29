@@ -261,5 +261,26 @@ got="$(printf 'diff --git a/x b/x\n--- a/x\n+++ b/src/x.py\n@@ -1,2 +1,4 @@\n a\
 if [ "$got" = "src/x.py:3: password in URL" ]; then ok "secret-scan --diff reads an added line starting with ++ as content, never as a file name"
 else fail "secret-scan --diff reads an added line starting with ++ as content, never as a file name" "got=$got"; fi
 
+# preflight: managed-session found in the project or only in HOME; nothing found fails with exit 1.
+mk_ms() { mkdir -p "$1/scripts"; touch "$1/SKILL.md"; for f in create-session.sh stop-session.sh; do printf '#!/bin/sh\n' > "$1/scripts/$f"; chmod +x "$1/scripts/$f"; done; }
+P1="$ROOT/pf-project"; H1="$ROOT/pf-home1"; mkdir -p "$H1"; mk_ms "$P1/.claude/skills/managed-session"
+mkdir -p "$P1/.claude/skills/ak-cook"; touch "$P1/.claude/skills/ak-cook/SKILL.md"
+total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR= "$CHECK" preflight "$P1" 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && has "create-session.sh=$P1/.claude/skills/managed-session/scripts/create-session.sh" \
+   && has "pending-watch.sh=$(cd "$HERE/.." && pwd -P)/pending-watch.sh" && has "ok ak-cook" && has "MISSING ak-plan" && has "PREFLIGHT PASS"; then
+  ok "preflight finds managed-session installed in the project and warns about a missing role skill without failing"
+else fail "preflight finds managed-session installed in the project and warns about a missing role skill without failing" "rc=$RC $OUT"; fi
+
+P2="$ROOT/pf-empty"; H2="$ROOT/pf-home2"; mkdir -p "$P2"; mk_ms "$H2/.claude/skills/managed-session"
+total=$((total + 1)); OUT="$(HOME="$H2" HERDR_ENV=1 MANAGED_SESSION_DIR= "$CHECK" preflight "$P2" 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && has "stop-session.sh=$H2/.claude/skills/managed-session/scripts/stop-session.sh" && ! has "FAIL"; then
+  ok "preflight finds managed-session installed only in HOME and exits 0"
+else fail "preflight finds managed-session installed only in HOME and exits 0" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV= MANAGED_SESSION_DIR= "$CHECK" preflight "$P2" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && has "FAIL: HERDR_ENV is not 1" && has "FAIL: managed-session skill not installed" && has "PREFLIGHT FAIL"; then
+  ok "preflight exits 1 and names each failure when Herdr and managed-session are missing"
+else fail "preflight exits 1 and names each failure when Herdr and managed-session are missing" "rc=$RC $OUT"; fi
+
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

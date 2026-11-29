@@ -174,7 +174,26 @@ This needs `jq`. Without it, `install.sh` exits 1 and prints the JSON to merge b
 ~/personal/head-chief/install.sh --sync-settings --scan ~/personal
 ```
 
-If a running session still cannot write the folder, run `/add-dir ~/supervisor` in it or restart it.
+If a running session still cannot write the folder, run `/add-dir ~/supervisor` in it or restart it. An `npx skills` copy does not get this grant: run `/add-dir ~/supervisor` in the session, or link the skill with `install.sh --project` instead.
+
+### Shared script rules across repos
+
+`roadmap-supervisor` learns allow rules from the permission prompts you answered. A rule for a script can be stored as **shared**: a path from the project root plus a copy of the approved script, kept in `~/.claude/shared-allow/`. Every repo and git worktree on the machine then runs that script without a prompt, as long as its content still matches an approved copy.
+
+This needs two hooks in `~/.claude/settings.json`, which you add once per machine (the skill never edits that file). The snippet and the full rules are in [`permission-suggestions.md`](skills/roadmap-supervisor/references/permission-suggestions.md):
+
+- `permission-suggest.py log` (PermissionRequest) records prompts and allows an approved shared script, including in a worktree created mid-session;
+- `permission-suggest.py seed` (SessionStart) copies project rules into each repo's `.claude/settings.local.json`.
+
+With the hooks installed, a new or already-installed repo needs no extra step. On a machine without the `log` hook, run `sync` in a repo (or worktree) before starting a session there:
+
+```bash
+python3 -I ~/personal/head-chief/skills/roadmap-supervisor/scripts/permission-suggest.py sync [<project-dir>]
+# a script whose content changed is not allowed; review the printed diff, then approve it yourself:
+python3 -I ~/personal/head-chief/skills/roadmap-supervisor/scripts/permission-suggest.py sync <project-dir> --accept <path>
+```
+
+`sync` adds rules only to that repo's `settings.local.json`, and removes a rule it added earlier when its script changed or is gone. Rules you wrote by hand stay.
 
 ## Repository layout
 

@@ -177,6 +177,6 @@ goes into `pending-watch.sh action-add <dir> --file <path>` before you show it i
 - `references/brief-template.md`: read before writing a brief, when its text is not in this conversation. It holds the template and excerpts of real plan, cook, review and debug briefs.
 - `references/permission-suggestions.md`: when and how to run `scripts/permission-suggest.py` and apply the answer.
 - `references/pending-decisions-format.md`: read before the first `pending-watch.sh add`, or on output you do not recognise.
-- `scripts/supervisor-check.sh`: `setup`, `resume`, `accept`, `confirm`, `accepted`; run it with no arguments for its usage.
+- `scripts/supervisor-check.sh`: `preflight`, `setup`, `resume`, `accept`, `confirm`, `accepted`; run it with no arguments for its usage.
 - Changing this skill after a mistake: follow `docs/roadmap-supervisor-lessons.md` in the head-chief repository first.
 - `scripts/pending-watch.sh`: the no-model watcher, the only writer of the ledger and of `operator-actions.md`; run it with `--help`. `scripts/secret-scan.sh`: the secret check behind `accept`, `add` and `action-add`.
