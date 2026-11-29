@@ -1,0 +1,131 @@
+---
+title: "Worker kẹt ở cùng một hộp thoại quyền: học luật allow từ log"
+description: "Worker dừng ở cùng những hộp thoại quyền và người vận hành bấm lại mỗi lần. Một hook ghi log mọi hộp thoại, script đề xuất luật allow sau 3 lần lặp, người vận hành duyệt, rồi hook tự trả lời cho script đã duyệt."
+date: "2026-11-27"
+kind: blueprint
+series: roadmap-supervisor
+partNo: 7
+tags: ["claude-code", "agent-skills", "roadmap-supervisor", "permissions"]
+---
+
+<Callout label="Đọc nhanh">
+
+Worker và giám sát viên dừng ở cùng những hộp thoại quyền, và người vận hành trả lời lặp lại. PR #15 thêm một hook ghi log mọi hộp thoại quyền và lệnh `suggest` biến hộp thoại lặp lại ít nhất 3 lần thành luật allow chờ người vận hành duyệt. PR #17 (merge ngày 2026-11-29) cho hook tự trả lời allow khi lệnh đúng là một lần chạy script đã duyệt, ở mọi repo và worktree. Test: 31/31 → 73/73.
+
+</Callout>
+
+*Số và trích dẫn trong bài lấy từ PR #15 (merge ngày 2026-11-27) và PR #17 (merge ngày 2026-11-29) của repo head-chief, và file `references/permission-suggestions.md`.*
+
+## Vấn đề
+
+Một worker dừng lại, chờ người vận hành cho phép chạy một lệnh. Người vận hành bấm cho phép. Phiên sau, một worker khác dừng ở đúng lệnh đó. Giám sát viên cũng gặp những hộp thoại giống vậy. PR #15 tóm lại: worker và giám sát viên dừng ở cùng những hộp thoại quyền, và người vận hành phải trả lời lặp lại.
+
+Với một giám sát viên chạy nhiều phiên song song, mỗi hộp thoại là một phiên đứng yên cho tới khi người vận hành quay lại màn hình.
+
+## Vì sao
+
+Mỗi lần người vận hành bấm cho phép, quyết định đó chỉ sống trong phiên ấy. Không có nơi nào gom các hộp thoại lại để thấy lệnh nào lặp đi lặp lại, và không có đường nào biến một quyết định lặp lại thành luật.
+
+Cách dễ nghĩ tới là một deny list: cho phép mọi thứ trừ những lệnh nguy hiểm. PR #15 bác cách đó: "Any deny list missed wrappers, inline code and destructive subcommands behind harmless prefixes." Một lệnh phá hủy có thể nấp sau một tiền tố trông vô hại.
+
+## Cách giải quyết
+
+PR #15 dựng vòng học từ log:
+
+- Hook `PermissionRequest` toàn cục chạy `permission-suggest.py log`, ghi mỗi hộp thoại quyền của mọi phiên vào `~/.claude/permission-log.jsonl`: thời gian, cwd, pane Herdr, tool, lệnh. Hook không in gì và luôn thoát 0, nên hộp thoại vẫn hoạt động như cũ.
+- `suggest <dir>` biến các hộp thoại xuất hiện ít nhất 3 lần kể từ khi thư mục giám sát được tạo thành luật allow, và thêm một mục vào sổ quyết định qua `pending-watch.sh add`. Không gọi model.
+- Chỉ đề xuất các dạng nằm trong allowlist: lệnh chỉ đọc, subcommand có động từ đọc, hành động đọc của MCP, đường dẫn tuyệt đối của script dự án. Người vận hành duyệt mới là cổng thật.
+- `apply` ghi luật đã duyệt (`global` vào `~/.claude/settings.json`, có backup); `decline` để luật không được đề xuất lại.
+- Giám sát viên chạy `suggest` sau mỗi lần merge một milestone hay phase, và một lần lúc dọn, trước `pending-watch.sh close`.
+
+PR #17 mở rộng cho script. Luật script được gắn nhãn `shared` hoặc `project`. Luật shared lưu đường dẫn tính từ gốc dự án và một bản sao của script đã duyệt trong `shared-allow/`. Khi một lệnh Bash đúng là một lần chạy script shared có nội dung hiện tại đã được duyệt, tra từ gốc git của `cwd` (gốc worktree cũng tính), hook trả lời:
+
+```json title="Đầu ra của hook log"
+{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}
+```
+
+Mọi trường hợp khác, hook im lặng và hộp thoại hiện như thường: lệnh ghép, pipe, mọi chuyển hướng, substitution, tiền tố `VAR=`, nội dung script đã đổi, luật bị deny. Lỗi bất kỳ cũng là không trả lời, thoát 0.
+
+<Stepper label="Từ hộp thoại quyền tới luật allow" caption="Hình 1. Một lệnh lặp lại đi từ log tới lần hook tự trả lời." wide>
+
+<Diagram viewBox="0 0 720 200" label="Hộp thoại, log, suggest, mục trong sổ, apply, hook allow">
+  <rect class="box s-prompt" x="10" y="30" width="200" height="50" rx="6" />
+  <text class="name s-prompt" x="110" y="60" text-anchor="middle">Hộp thoại quyền</text>
+  <path class="line" d="M210 55 L260 55" />
+  <rect class="box s-log" x="260" y="30" width="200" height="50" rx="6" />
+  <text class="name s-log" x="360" y="60" text-anchor="middle">Hook ghi log</text>
+  <path class="line" d="M460 55 L510 55" />
+  <rect class="box s-suggest" x="510" y="30" width="200" height="50" rx="6" />
+  <text class="name s-suggest" x="610" y="60" text-anchor="middle">suggest (≥3 lần)</text>
+  <path class="line" d="M610 80 L610 120" />
+  <rect class="box s-ledger" x="510" y="120" width="200" height="50" rx="6" />
+  <text class="name s-ledger" x="610" y="150" text-anchor="middle">Mục trong sổ</text>
+  <path class="line" d="M510 145 L460 145" />
+  <rect class="box s-apply" x="260" y="120" width="200" height="50" rx="6" />
+  <text class="name s-apply" x="360" y="150" text-anchor="middle">Duyệt, apply</text>
+  <path class="line" d="M260 145 L210 145" />
+  <rect class="box s-allow" x="10" y="120" width="200" height="50" rx="6" />
+  <text class="name s-allow" x="110" y="150" text-anchor="middle">Hook trả lời allow</text>
+</Diagram>
+
+<Step title="Hộp thoại quyền" show="s-prompt">
+
+Một phiên cần chạy một lệnh chưa được cho phép, và Claude Code mở hộp thoại quyền.
+
+</Step>
+
+<Step title="Hook ghi log" show="s-log">
+
+Hook `PermissionRequest` ghi một dòng vào `~/.claude/permission-log.jsonl`, không in gì và thoát 0. Hộp thoại vẫn chờ người vận hành.
+
+</Step>
+
+<Step title="suggest" show="s-suggest">
+
+Sau một lần merge, giám sát viên chạy `suggest`. Hộp thoại nào xuất hiện ít nhất 3 lần và thuộc allowlist thì thành một luật đề xuất.
+
+</Step>
+
+<Step title="Mục trong sổ" show="s-ledger">
+
+Luật đề xuất thành một mục trong sổ quyết định, như mọi câu hỏi khác cho người vận hành.
+
+</Step>
+
+<Step title="Duyệt và apply" show="s-apply">
+
+Người vận hành duyệt, giám sát viên chạy `apply`; luật bị từ chối thì `decline` để không đề xuất lại.
+
+</Step>
+
+<Step title="Hook trả lời allow" show="s-allow">
+
+Lần sau, khi lệnh đúng là một lần chạy script đã duyệt với nội dung không đổi, hook trả lời allow và không có hộp thoại nào hiện.
+
+</Step>
+
+</Stepper>
+
+<SelfCheck question="Vì sao `./scripts/x.sh && echo ok` vẫn hiện hộp thoại dù `x.sh` đã được duyệt?">
+
+Vì hook chỉ trả lời cho đúng một lần chạy script. Đây là lệnh ghép, và lệnh ghép không bao giờ được hook trả lời, nên hộp thoại hiện như thường.
+
+</SelfCheck>
+
+## Kiểm chứng
+
+| Kiểm tra | PR #15 | PR #17 |
+|---|---|---|
+| `test-permission-suggest.sh` | 31/31 | 73/73 |
+| `test-pending-watch.sh` | 38/38 | |
+| `test-supervisor-check.sh` | 24/24 | |
+| `test-skill-limits.sh` | 7/7, SKILL.md 16,863 byte dưới trần 17,000 | |
+| Kiểm thật | Smoke test: hook ghi một dòng log và thoát 0 | `claude -p` (Claude Code 2.1.332): script đã duyệt chạy được, cùng script đổi nội dung bị từ chối |
+
+73 test của PR #17 có cả ca allow trong một git worktree thật, và các ca hook phải im lặng: nội dung đổi, lệnh ghép, chuyển hướng, luật deny, input hỏng, kho luật hỏng.
+
+## Bài học
+
+Khi không chắc một lệnh có an toàn không, mặc định nên là không trả lời, không phải trả lời deny. Hook ở đây chỉ có hai lối ra: allow cho một dạng rất hẹp đã được người duyệt, hoặc im lặng để hộp thoại làm việc của nó. Mọi lỗi rơi vào lối im lặng.
+
+Phần 8: bước tay của người vận hành vẫn chỉ nằm trong chat, và một phiên đã in ra một mật khẩu thật.

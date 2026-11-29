@@ -1,0 +1,64 @@
+---
+title: "Thấy ⏳N mà không biết sổ ở đâu: thông báo bấm được"
+description: "Tab Herdr đếm được câu hỏi đang chờ nhưng không chỉ tới file sổ. Watcher gửi thêm thông báo desktop qua terminal-notifier, bấm vào là mở thư mục giám sát; thiếu công cụ thì chỉ in một dòng lệnh cài."
+date: "2026-11-20"
+kind: blueprint
+series: roadmap-supervisor
+partNo: 4
+tags: ["claude-code", "agent-skills", "roadmap-supervisor", "notifications"]
+---
+
+<Callout label="Đọc nhanh">
+
+Tab Herdr hiện `⏳N` câu hỏi đang chờ, nhưng không có gì nói cho người vận hành biết `pending-decisions.md` nằm ở đâu. Thông báo của Herdr chỉ nhận title, body, position và sound, nên không mang được hành động khi bấm. Cách sửa: khi có `terminal-notifier`, watcher gửi thêm một thông báo desktop, bấm vào là mở thư mục giám sát. Test của watcher: 13/13.
+
+</Callout>
+
+*Số và trích dẫn trong bài lấy từ PR #6 và PR #7 của repo head-chief, cả hai merge ngày 2026-11-20.*
+
+## Vấn đề
+
+Người vận hành đang làm việc ở cửa sổ khác thì thấy tab của giám sát viên hiện `⏳N`. Có câu hỏi đang chờ. Câu hỏi nằm trong sổ, nhưng sổ ở thư mục nào? PR #7 ghi đúng điều đó:
+
+> "The Herdr tab shows how many operator questions are waiting, but nothing tells the operator where `pending-decisions.md` is without reading the skill."
+
+Badge của phần 2 làm đúng việc của nó: báo rằng có câu hỏi. Bước tiếp theo, đi tới câu hỏi, vẫn phụ thuộc vào trí nhớ của người vận hành.
+
+## Vì sao
+
+Thông báo Herdr không mang được hành động. Lệnh `notification.show` chỉ nhận title, body, position và sound. Muốn bấm vào thông báo để mở một thư mục thì phải dùng một kênh khác.
+
+## Cách giải quyết
+
+PR #6 và PR #7 thêm một kênh thông báo thứ hai, chỉ khi máy có nó:
+
+- Có `terminal-notifier` thì watcher gửi thêm một thông báo desktop cho mỗi mục mới, mỗi lời nhắc và mỗi lần header của sổ hỏng. Bấm vào là mở thư mục giám sát. Subtitle nêu tên thư mục, dòng cuối nêu đường dẫn đầy đủ.
+- Lời nhắc của một mục thay thế thông báo cũ của chính mục đó, để màn hình không đầy những thông báo trùng.
+- Không có `terminal-notifier` thì watcher chỉ gửi thông báo Herdr, và trên macOS in một dòng lệnh cài khi khởi động.
+- `terminal-notifier` lỗi thì watcher báo một lần và chạy tiếp.
+
+| Khả năng | Thông báo Herdr | terminal-notifier |
+|---|---|---|
+| Title, body | Có | Có, thêm subtitle |
+| Hành động khi bấm | Không | Mở thư mục giám sát |
+| Thay thế thông báo cũ của cùng mục | Nguồn không nêu | Có |
+| Khi thiếu công cụ | Luôn có trong Herdr | In một dòng lệnh cài, watcher chạy tiếp |
+
+Thông báo Herdr không bị bỏ. Nó vẫn là kênh chắc chắn có, còn terminal-notifier là phần thêm khi máy cho phép.
+
+## Kiểm chứng
+
+| Kiểm tra | Kết quả |
+|---|---|
+| `test-pending-watch.sh` với `herdr` và `terminal-notifier` giả | 13/13 |
+| Ca mới: tên thư mục có dấu cách và ký tự ngoài ASCII | Qua |
+| Ca mới: chạy không có `terminal-notifier` | Qua |
+| Kiểm tay trên macOS 26 với terminal-notifier 3.1.0 | Bấm vào mở thư mục trong Finder |
+
+PR #7 ghi thêm một điều kiện ngoài tầm của script: macOS phải cho phép thông báo của terminal-notifier, và "Show Previews" phải khác "Never". Thiếu một trong hai, thông báo không hiện dù watcher đã gửi.
+
+## Bài học
+
+Một tín hiệu báo "có việc" chỉ có ích bằng một nửa nếu nó không chỉ tới chỗ của việc. Khi công cụ sẵn có không mang được hành động, thêm một kênh tùy chọn và để kênh cũ làm nền thì tốt hơn đổi hẳn sang công cụ mới mà máy nào cũng phải cài.
+
+Phần 5: sổ không bao giờ xóa mục, nên mỗi lần đọc lại phải đọc cả mục cũ, và mỗi dự án giữ một sổ riêng.

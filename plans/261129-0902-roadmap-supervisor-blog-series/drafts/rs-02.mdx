@@ -1,0 +1,122 @@
+---
+title: "Câu hỏi bị trôi: sổ quyết định và watcher không dùng model"
+description: "Câu hỏi cho người vận hành bị báo cáo của worker đẩy trôi và compaction xóa mất. Cách sửa: một sổ quyết định trong file, một watcher poll mỗi 5 s không gọi model, và một lần thử thật bác bỏ giả định của plan."
+date: "2026-11-17"
+kind: blueprint
+series: roadmap-supervisor
+partNo: 2
+tags: ["claude-code", "agent-skills", "roadmap-supervisor", "operator-gate"]
+---
+
+<Callout label="Đọc nhanh">
+
+Câu hỏi cho người vận hành chỉ sống trong chat và hộp thoại, nên báo cáo của worker đẩy nó khỏi màn hình và compaction có thể xóa nó. Cách sửa: mọi câu hỏi được ghi vào sổ `pending-decisions.md` trước khi mở hộp thoại, và `pending-watch.sh` (không gọi model) poll file mỗi 5 s, gắn `⏳N` lên tab Herdr. Lần thử thật cho thấy plan đoán sai: báo cáo của worker không đóng hộp thoại đang mở, nó xếp hàng chờ. Test của watcher: 10/10 khi merge.
+
+</Callout>
+
+*Số và trích dẫn trong bài lấy từ PR #4 của repo head-chief (merge ngày 2026-11-17), plan và báo cáo thử thật của đợt này, và journal cùng ngày.*
+
+## Vấn đề
+
+Giám sát viên hỏi người vận hành một câu, chẳng hạn chọn judge model nào cho bước kiểm tra hình ảnh. Trong lúc câu hỏi còn chờ, một worker báo cáo xong việc. Journal ngày 2026-11-17 ghi lại điều xảy ra tiếp theo:
+
+> "Worker reports start a new supervisor turn. That turn closes an open AskUserQuestion dialog or scrolls chat questions out of view, and compaction then drops them."
+
+Phần 1 kết thúc ở đúng chỗ này: bản đầu của skill không có nơi nào giữ câu hỏi ngoài chat. PR #4 đặt yêu cầu là câu hỏi phải sống sót qua "chat scroll, compaction and cancelled dialogs".
+
+## Vì sao
+
+Câu hỏi chỉ có một bản, và bản đó nằm trong luồng hội thoại. Thứ gì đẩy luồng đó đi, như một lượt mới, một lần cuộn hay một lần compaction, cũng đẩy câu hỏi đi theo.
+
+Plan của đợt này còn mang thêm một giả định: báo cáo của worker sẽ đóng hộp thoại đang mở. Giả định đó dẫn tới thiết kế "hộp thoại có thể bị đóng bất cứ lúc nào, nên phải có file". Lần thử thật ở mục Kiểm chứng cho thấy kết luận về file vẫn đúng, nhưng lý do thì sai.
+
+<SelfCheck question="Báo cáo của worker có đóng dialog đang mở không?">
+
+Không. Trong lần thử thật, báo cáo được xếp hàng lúc 13:34:45, hộp thoại vẫn mở tới khi người vận hành chọn lúc 13:35:24, rồi báo cáo mới tới. Báo cáo chờ hộp thoại đóng, không đóng nó.
+
+</SelfCheck>
+
+## Cách giải quyết
+
+PR #4 thêm hai thứ.
+
+Thứ nhất là sổ `pending-decisions.md`. Giám sát viên ghi mọi câu hỏi vào sổ trước khi mở hộp thoại. Người vận hành trả lời bằng một trong ba cách: chọn trong hộp thoại, gõ trong chat (`D3: A`, hoặc `D3 seen` khi chỉ xác nhận đã đọc), hoặc sửa thẳng file. Một mục trong sổ trông như sau:
+
+```text title="Một mục trong pending-decisions.md"
+## D3 · M5 · OPEN · 2026-11-17 11:40
+Câu hỏi: Judge model cho visual check?
+- A (đề xuất): flash — 40–90 s/lần
+- B: qwen3.8-max — 227–811 s/lần
+Chặn: M5-cook
+Seen: [ ]
+Answer:
+```
+
+Thứ hai là `pending-watch.sh`, một watcher không gọi model. Nó poll file bằng `stat` và `shasum` mỗi 5 s, gắn `⏳N` lên tab Herdr, báo ngay khi có mục mới và nhắc lại mỗi 30 phút, in một dòng footer cho giám sát viên. Khi người vận hành sửa file, watcher thoát, và lần thoát đó đánh thức giám sát viên.
+
+<Stepper label="Vòng đời một câu hỏi trong sổ" caption="Hình 1. Một câu hỏi đi từ sổ tới câu trả lời được ghi nhận." wide>
+
+<Diagram viewBox="0 0 720 120" label="Thêm mục, watcher gắn badge, người vận hành trả lời, giám sát viên ghi nhận">
+  <rect class="box s-add" x="10" y="35" width="150" height="50" rx="6" />
+  <text class="name s-add" x="85" y="65" text-anchor="middle">Thêm mục D3</text>
+  <path class="line" d="M160 60 L190 60" />
+  <rect class="box s-watch" x="190" y="35" width="150" height="50" rx="6" />
+  <text class="name s-watch" x="265" y="65" text-anchor="middle">Badge ⏳N</text>
+  <path class="line" d="M340 60 L370 60" />
+  <rect class="box s-answer" x="370" y="35" width="150" height="50" rx="6" />
+  <text class="name s-answer" x="445" y="65" text-anchor="middle">Trả lời</text>
+  <path class="line" d="M520 60 L550 60" />
+  <rect class="box s-record" x="550" y="35" width="160" height="50" rx="6" />
+  <text class="name s-record" x="630" y="65" text-anchor="middle">Ghi nhận</text>
+</Diagram>
+
+<Step title="Thêm mục" show="s-add">
+
+Giám sát viên ghi câu hỏi vào sổ thành một mục `D<n>` với trạng thái OPEN, rồi mới mở hộp thoại.
+
+</Step>
+
+<Step title="Watcher gắn badge" show="s-watch">
+
+`pending-watch.sh` thấy file đổi trong lần poll 5 s kế tiếp, gắn `⏳N` lên tab Herdr và báo cho người vận hành. Nếu chưa ai trả lời, nó nhắc lại mỗi 30 phút.
+
+</Step>
+
+<Step title="Người vận hành trả lời" show="s-answer">
+
+Người vận hành chọn trong hộp thoại, gõ `D3: A` trong chat, hoặc sửa dòng `Answer:` trong file. Sửa file làm watcher thoát và đánh thức giám sát viên.
+
+</Step>
+
+<Step title="Giám sát viên ghi nhận" show="s-record">
+
+Giám sát viên ghi câu trả lời vào sổ. Câu hỏi giờ có một bản trong file, không phụ thuộc vào chat còn hay mất.
+
+</Step>
+
+</Stepper>
+
+Cùng PR, `install.sh` học cách liên kết các skill phụ thuộc khai báo trong `metadata.requires`.
+
+## Kiểm chứng
+
+Plan có một phase thử thật: chạy giám sát viên với hộp thoại và sổ thật, rồi xem điều gì xảy ra theo từng giây.
+
+| Ca thử | Kết quả đo |
+|---|---|
+| Worker báo cáo khi hộp thoại đang mở | Báo cáo xếp hàng lúc 13:34:45, hộp thoại mở tới khi người vận hành chọn lúc 13:35:24, rồi báo cáo mới tới |
+| Trả lời trong file khi hộp thoại đang mở | Watcher thoát 9 s sau khi sửa, nhưng phiên không thức trong 54 s; chỉ sau Esc sự kiện xếp hàng mới được giao |
+| Trả lời trong file khi không có hộp thoại | Ghi nhận 13 s sau khi sửa (sửa lúc 13:39:03) |
+| Hộp thoại chọn B, harness ghi A vào file | Giám sát viên ghi cả hai trên dòng `Conflict:` và hỏi lại trong chat |
+
+Ca cuối không có trong kế hoạch. Cách giám sát viên xử lý nó, ghi cả hai câu trả lời rồi hỏi lại, được đưa thành luật trong commit `f4e07d3`. Trong cùng lần thử, giám sát viên từ chối một báo cáo giả trỏ tới một commit không tồn tại, và không coi lời trích dẫn của một phiên khác là câu trả lời của người vận hành.
+
+Người vận hành chọn giữ hộp thoại và sửa tài liệu cho đúng. Sau khi sửa tài liệu, `test-pending-watch.sh` qua 7/7. Khi PR #4 merge, bộ test là 10/10 và shellcheck sạch.
+
+## Bài học
+
+Câu trong tài liệu sau đợt này tóm cả bài: "The ledger is the record, the dialog is only a shortcut." Hộp thoại vẫn tiện, nhưng câu trả lời chỉ được tính khi nó nằm trong sổ.
+
+Bài học thứ hai là về cách thử: plan đoán đúng rằng cần file, nhưng đoán sai lý do. Chỉ một lần chạy thật với đồng hồ mới cho thấy báo cáo xếp hàng thay vì đóng hộp thoại.
+
+Phần 3: một reviewer độc lập tái hiện ba lỗi của watcher mà 7 test đầu tiên không bắt được.

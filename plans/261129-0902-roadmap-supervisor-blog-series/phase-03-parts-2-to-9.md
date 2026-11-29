@@ -1,6 +1,6 @@
 ---
 title: "Phase 3: Parts 2 to 9"
-status: todo
+status: in-progress
 ---
 
 # Phase 3: Parts 2 to 9
@@ -49,9 +49,9 @@ Frontmatter per part: `kind: blueprint`, `series: roadmap-supervisor`, `partNo` 
 
 ## Todo
 
-- [ ] Drafts 2–9
-- [ ] Self-check and privacy grep on each
-- [ ] `create_post` for each, PR URLs recorded (or refusal recorded)
+- [x] Drafts 2–9
+- [x] Self-check and privacy grep on each
+- [ ] `create_post` for each, PR URLs recorded (refusal recorded 2026-11-29: series not on `main` until PR #16 merges; see `drafts/prs.md`)
 
 ## Success Criteria
 

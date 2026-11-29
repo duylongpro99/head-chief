@@ -1,0 +1,67 @@
+---
+title: "Bốn lỗi của watcher và cách chặn từng lỗi"
+description: "Một reviewer độc lập tìm ra những lỗi chen ngang thời điểm mà 7 test đầu của watcher bỏ sót: vòng thức dậy, câu trả lời bị nuốt, pid cũ và watcher mồ côi. Mỗi lỗi có một chốt chặn, và test tăng từ 7 lên 11."
+date: "2026-11-17"
+kind: blueprint
+series: roadmap-supervisor
+partNo: 3
+tags: ["claude-code", "agent-skills", "roadmap-supervisor", "code-review"]
+---
+
+<Callout label="Đọc nhanh">
+
+Watcher của sổ quyết định qua 7 test, nhưng một reviewer độc lập tái hiện được ba lỗi chen ngang thời điểm, và lỗi thứ tư lộ ra khi phiên Claude chết mà không ai dừng watcher. Bốn chốt chặn: luôn đồng bộ trước khi khởi động lại, liệt kê câu trả lời chưa ghi nhận, kiểm tra pid đúng là watcher, và thoát khi tiến trình chủ mất. Test tăng từ 7 lên 11.
+
+</Callout>
+
+*Số và trích dẫn trong bài lấy từ báo cáo review của đợt sổ quyết định, commit `d119d6d`, PR #5 của repo head-chief và journal ngày 2026-11-17.*
+
+## Vấn đề
+
+Người vận hành đọc một mục trong sổ, đặt `Seen: [x]` và lưu file. Watcher thoát với lý do `user-edit` như thiết kế. Giám sát viên thức dậy, không có câu trả lời nào để ghi, và khởi động lại watcher. Watcher mới thấy file vẫn khác lần đồng bộ cuối, nên thoát tiếp. Cứ khoảng 10 s một lần.
+
+Đó là lỗi đầu tiên reviewer tái hiện được. Bảy test viết cùng lúc với `pending-watch.sh` không có ca nào như vậy.
+
+## Vì sao
+
+Watcher và giám sát viên cùng đọc và ghi một file, mỗi bên theo nhịp riêng. Lỗi nằm ở các khe giữa hai nhịp đó: một lần sửa không cần ghi gì, một câu trả lời lưu ngay trước lần giám sát viên ghi, một pid còn sót lại sau khi watcher đã chết. Test viết cùng lúc với code đi theo đường thuận, nơi mỗi bên làm xong việc của mình trước khi bên kia bắt đầu.
+
+Lỗi thứ tư không phải chen ngang mà là vắng mặt: phiên Claude chết, crash hoặc bị đóng pane, và không ai chạy `stop`. Watcher không biết chủ của nó đã đi, nên cứ nhắc mỗi 30 phút.
+
+## Cách giải quyết
+
+Review có 10 phát hiện: ba lỗi nặng (H1 tới H3), hai lỗi vừa (M1, M2) và năm lỗi nhẹ (L1 tới L5). Bài này kể bốn lỗi: ba lỗi nặng và L4, watcher mồ côi. Mỗi lỗi có một chốt chặn riêng. Ba lỗi đầu sửa trong commit `d119d6d`, lỗi thứ tư sửa ở PR #5.
+
+| Lỗi | Triệu chứng | Cách chặn |
+|---|---|---|
+| Vòng thức dậy (H1) | Sau một lần thoát `user-edit` không có gì để ghi, watcher khởi động lại thoát tiếp mỗi khoảng 10 s | Luôn chạy `synced` trước khi khởi động lại |
+| Nuốt câu trả lời (H2) | `synced` có thể hấp thụ câu trả lời người vận hành lưu ngay trước một lần giám sát viên ghi | `synced` liệt kê câu trả lời trong file chưa được ghi nhận; test 8 |
+| Pid cũ (H3) | Pid cũ có thể làm `stop` giết một tiến trình không liên quan và làm `watch` từ chối khởi động | `pid_alive` kiểm tra lệnh của pid đó đúng là pending-watch; test 9 |
+| Watcher mồ côi (L4) | Phiên Claude mất mà không ai chạy `stop`, watcher cứ nhắc mỗi 30 phút | Ghi tiến trình Claude Code tổ tiên gần nhất vào `.pending-state/owner`; mỗi lần poll, thoát khi tiến trình đó mất |
+
+Hai dòng thoát của watcher sau đợt sửa:
+
+```text title="pending-watch.sh"
+pending-watch: user-edit
+pending-watch: owner gone (pid <pid>)
+```
+
+Cùng đợt có vài sửa nhỏ hơn: xử lý CRLF (test 10), chịu được file tạm vắng mặt khi editor đang lưu, giới hạn `pgrep` theo thư mục, chỉ đổi sổ qua Bash, và `install.sh` để yên phụ thuộc đã có. Journal ghi "8 of 10 review findings fixed". L4 được sửa sau ở PR #5, còn L5 được chấp nhận như hiện trạng.
+
+## Kiểm chứng
+
+| Thời điểm | Test của watcher |
+|---|---|
+| Trước review | 7 |
+| `d119d6d`, sửa H1 tới H3 và CRLF | 10 (PR #4: 10/10) |
+| `57ad97b`, PR #5 sửa L4 | 11 (PR #5: 11/11) |
+
+Test mới của PR #5 giết một tiến trình `claude` giả bằng SIGKILL, rồi kiểm tra ba thứ: watcher in thông báo thoát, file pid được dọn, và nhãn tab được trả lại. Trên một phiên thật, watcher bị reparent về launchd báo `owner none` và chạy tới khi có lệnh `stop`, đúng như thiết kế cho trường hợp không tìm được chủ.
+
+## Bài học
+
+Test viết cùng lúc với code chỉ phủ đường thuận. Các ca chen ngang thời điểm được một reviewer độc lập tìm ra, vì người đó không mang theo giả định của người viết về thứ tự các sự kiện.
+
+Một tiến trình chạy nền cũng cần biết khi nào nên tự dừng. Dựa vào việc ai đó nhớ chạy `stop` là không đủ, nên watcher tự gắn mình với tiến trình chủ.
+
+Phần 4: tab hiện `⏳N`, nhưng người vận hành không biết file sổ nằm ở đâu nếu không đọc skill.
