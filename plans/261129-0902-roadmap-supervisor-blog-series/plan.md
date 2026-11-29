@@ -47,7 +47,7 @@ owner merges.
 |---|-------|--------|
 | 1 | [Source pack and anonymization map](./phase-01-start.md) | Done |
 | 2 | [Series and part 1](./phase-02-series-and-part-1.md) | Done |
-| 3 | [Parts 2 to 9](./phase-03-parts-2-to-9.md) | In progress (blocked until PR #16 merges) |
+| 3 | [Parts 2 to 9](./phase-03-parts-2-to-9.md) | Done |
 | 4 | [Verify PRs and track](./phase-04-verify-and-track.md) | Pending |
 
 ## Success Criteria

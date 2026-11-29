@@ -2,24 +2,18 @@
 
 | Phần | Slug | PR URL | Nhánh | Trạng thái |
 |---|---|---|---|---|
-| 1 (kèm series `roadmap-supervisor`) | `rs-01-vi-sao-can-giam-sat-vien` | https://github.com/duylongpro99/cris_blog/pull/16 | `agent/post/rs-01-vi-sao-can-giam-sat-vien` | Open, chưa merge |
-| 2 | `rs-02-so-quyet-dinh-cua-nguoi-van-hanh` | chưa có | chưa tạo | Bị từ chối (2026-11-29), xem bên dưới |
-| 3 | `rs-03-bon-loi-cua-watcher` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
-| 4 | `rs-04-thong-bao-bam-duoc` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
-| 5 | `rs-05-so-dung-chung-va-ghi-cas` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
-| 6 | `rs-06-cong-nghiem-thu-bang-script` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
-| 7 | `rs-07-hoc-luat-cho-phep-tu-hop-thoai` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
-| 8 | `rs-08-viec-tay-va-mat-khau-bi-in` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
-| 9 | `rs-09-kiem-dinh-skill` | chưa có | chưa tạo | Chưa gửi: cùng lý do, dừng sau phần 2 |
+| 1 (kèm series `roadmap-supervisor`) | `rs-01-vi-sao-can-giam-sat-vien` | https://github.com/duylongpro99/cris_blog/pull/16 | `agent/post/rs-01-vi-sao-can-giam-sat-vien` | Merged |
+| 2 | `rs-02-so-quyet-dinh-cua-nguoi-van-hanh` | https://github.com/duylongpro99/cris_blog/pull/17 | `agent/post/rs-02-so-quyet-dinh-cua-nguoi-van-hanh` | Open, CI xanh |
+| 3 | `rs-03-bon-loi-cua-watcher` | https://github.com/duylongpro99/cris_blog/pull/18 | `agent/post/rs-03-bon-loi-cua-watcher` | Open, CI xanh |
+| 4 | `rs-04-thong-bao-bam-duoc` | https://github.com/duylongpro99/cris_blog/pull/19 | `agent/post/rs-04-thong-bao-bam-duoc` | Open, CI xanh |
+| 5 | `rs-05-so-dung-chung-va-ghi-cas` | https://github.com/duylongpro99/cris_blog/pull/20 | `agent/post/rs-05-so-dung-chung-va-ghi-cas` | Open, CI xanh |
+| 6 | `rs-06-cong-nghiem-thu-bang-script` | https://github.com/duylongpro99/cris_blog/pull/21 | `agent/post/rs-06-cong-nghiem-thu-bang-script` | Open, CI xanh |
+| 7 | `rs-07-hoc-luat-cho-phep-tu-hop-thoai` | https://github.com/duylongpro99/cris_blog/pull/22 | `agent/post/rs-07-hoc-luat-cho-phep-tu-hop-thoai` | Open, CI xanh |
+| 8 | `rs-08-viec-tay-va-mat-khau-bi-in` | https://github.com/duylongpro99/cris_blog/pull/23 | `agent/post/rs-08-viec-tay-va-mat-khau-bi-in` | Open, CI xanh |
+| 9 | `rs-09-kiem-dinh-skill` | https://github.com/duylongpro99/cris_blog/pull/24 | `agent/post/rs-09-kiem-dinh-skill` | Open, CI xanh |
 
-## Phần 2–9 bị chặn
+CI xanh: build, deploy, verify, notify đều pass (kiểm 2026-11-29). Chưa PR nào được merge.
 
-`create_post` cho phần 2 (không có `newSeries`) trả về, nguyên văn:
+## Lịch sử
 
-```json
-{"issues":[{"field":"series","message":"series \"roadmap-supervisor\" chưa có trên main. Tạo nó cùng bài bằng newSeries, hoặc dùng upsert_series trước."}]}
-```
-
-Không nhánh nào được tạo. Phần 3–9 không được gửi vì cùng điều kiện chặn.
-
-Cách tiếp tục: sau khi PR #16 (phần 1 và series) được merge, gọi lại `create_post` cho phần 2 → 9 theo thứ tự, lấy frontmatter và body từ `drafts/rs-0N.mdx`, không gửi `newSeries`; rồi điền PR URL vào bảng trên.
+- 2026-11-29: lần mở đầu tiên bị từ chối vì series `roadmap-supervisor` chưa có trên `main` của cris_blog (PR #16 chưa merge). Sau khi PR #16 merge, phần 2 → 9 được mở thành PR #17 → #24, không có `issues` nào.
