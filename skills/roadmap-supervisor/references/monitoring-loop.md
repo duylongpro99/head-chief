@@ -86,8 +86,9 @@ exits with an error instead:
 3. If it is not working, read the pane without its blank lines:
    `herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25`.
    - If it shows `Unknown command: /<skill>`, do not send it again: the session opened in a
-     folder without that skill. Stop it with `stop-session.sh <pane-id>`, check `session dir`
-     in Config, open the session again from there and dispatch once.
+     folder without that skill. Stop it with `stop-session.sh <pane-id>` and mark its
+     `sessions.md` row `stopped`, check `session dir` in Config, open the session again from
+     there, record the new pane ID in a new row, and dispatch once.
    - If it shows the dispatch text, do not send it again; go to step 5.
 4. If the pane shows no trace of the dispatch text and the `sessions.md` row does not say
    "dispatch resent", run the same dispatch command once more and write "dispatch resent

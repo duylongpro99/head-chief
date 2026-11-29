@@ -24,7 +24,8 @@
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
-#   commits not checked yet, the loop state and TBD values in state.md, the sessions.md rows
+#   commits not checked yet, the loop state, TBD values and a missing session dir in state.md
+#   Config, the sessions.md rows
 #   still running and whether their panes exist, the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
 #   and the rules in resume-rules.txt. It changes nothing.
@@ -180,6 +181,11 @@ cmd_resume() {
     if printf '%s\n' "$config" | grep -q 'TBD'; then
       echo "state.md Config: has TBD value(s)"
       add_do "Settle the TBD values: steps 14 to 19 of references/start.md. Open no session before that."
+    fi
+    # Runs started before preflight printed a session directory have none in Config.
+    if ! printf '%s\n' "$config" | grep -qi 'session dir'; then
+      echo "state.md Config: no session dir"
+      add_do "Config has no session dir: run $(q "$SELF") preflight <project path> and write its Session directory into Config before you open a session."
     fi
     case "$line" in "loop: paused") PAUSED=1 ;; *) PAUSED=0 ;; esac
   else

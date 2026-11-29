@@ -192,6 +192,13 @@ if has "loop: running" && ! has "The loop is paused" && ! has "TBD value" && has
 else fail "resume reads loop and TBD from Config only, and does not call sessions gone when the pane list is empty" "$OUT"; fi
 
 total=$((total + 1))
+if has "no session dir" && has "write its Session directory into Config"; then
+  printf '# State\n## Config\n- session dir: /tmp/project\nloop: running\n' > "$D/state.md"; run "$CHECK" resume "$D"
+  if ! has "no session dir"; then ok "resume asks for the session dir when Config has none, and only then"
+  else fail "resume asks for the session dir when Config has none, and only then" "with a session dir: $OUT"; fi
+else fail "resume asks for the session dir when Config has none, and only then" "without a session dir: $OUT"; fi
+
+total=$((total + 1))
 if grep -qF 'Câu hỏi: 100% of $HOME and `x`?' "$(cat "$D/ledger.path")"; then ok "add --file keeps %, \$ and backticks literal"
 else fail "add --file keeps %, \$ and backticks literal" "$(cat "$(cat "$D/ledger.path")")"; fi
 

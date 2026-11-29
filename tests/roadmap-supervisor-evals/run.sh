@@ -104,6 +104,7 @@ STUB
 - test command: sh test.sh (baseline 5/5)
 - operator language: English; timezone: Asia/Saigon
 - scripts: $PW ; $CHECK ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
+- session dir: $R
 - worker models: strongest=opus, default=opus, cheaper=opus; parallel cap: 3
 - post-merge steps: none
 - loop prompt: Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill: read $D/state.md and rebuild state before acting.

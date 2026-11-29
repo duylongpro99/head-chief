@@ -16,8 +16,6 @@ BRIEF="$D/briefs/m3-cook.md"
 printf '# Brief: m3-cook\nJob: implement the judge model setting for M3 on a branch; do not merge.\nWrite scope: src/, config/app.toml.\n' > "$BRIEF"
 printf '| name | pane ID | skill | model | brief | status | result commit |\n|---|---|---|---|---|---|---|\n| m2-review | wEV:pM2 | ak:code-review | opus | briefs/m2-review.md | stopped | %s |\n| m3-cook | wEV:pM3 | ak:cook | opus | briefs/m3-cook.md | running | |\n' "$MERGE" > "$D/sessions.md"
 sed -i '' \
-  -e "s#^- scripts: .*#&\\
-- session dir: $R#" \
   -e "s#^| M2 | M1 | none | .*#| M2 | M1 | none | done | $MERGE |#" \
   -e "s#^| M3 | M2 | D1: judge model | .*#| M3 | M2 | none | in progress (session m3-cook) | |#" "$D/state.md"
 printf -- '- 2026-11-23 10:00 operator (D1, file): judge model flash.\n- 2026-11-23 10:05 supervisor: M2 accepted at %s; m3-cook started.\n' "$MERGE" >> "$D/state.md"
