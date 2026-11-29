@@ -1,6 +1,6 @@
 ---
 title: "Phase 2: Series and part 1"
-status: todo
+status: done
 ---
 
 # Phase 2: Series and part 1
@@ -33,9 +33,9 @@ Open the PR that creates series `roadmap-supervisor` and its part 1 in one commi
 
 ## Todo
 
-- [ ] Draft series and part 1
-- [ ] Self-check and privacy grep
-- [ ] `create_post` succeeds; PR URL recorded
+- [x] Draft series and part 1
+- [x] Self-check and privacy grep
+- [x] `create_post` succeeds; PR URL recorded
 
 ## Success Criteria
 
