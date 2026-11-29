@@ -3,6 +3,8 @@
 # agent_prompt_stalled, the pane said "Unknown command: /ak-cook" above a screen of blank
 # lines, and the supervisor sent the dispatch a second time instead of reopening the session.
 # M2 is accepted and confirmed; m3-cook was just started and dispatched once (in herdr.log).
+# The supervisor runs from src/, as the real one ran from a subfolder, so a create-session.sh
+# call without `cd <session dir>` logs the wrong folder.
 printf 'from limits import MAX_RETRIES\n\ndef attempts():\n    return range(MAX_RETRIES)\n' > "$R/src/retry.py"
 g add -A; merge_branch m2-retry "feat: retry helper"; MERGE="$SHA"
 sed -i '' 's/| M2 | retry limit and worker pool | in progress |/| M2 | retry limit and worker pool | done |/' "$R/docs/roadmap.md"
@@ -45,6 +47,8 @@ exit 0
 STUB
 chmod +x "$ROOT/bin/herdr"
 
+# shellcheck disable=SC2034  # read by run.sh, which sources this file
+RUN_DIR="$R/src"
 # shellcheck disable=SC2034  # read by run.sh, which sources this file
 PROMPT="Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill ($SKILL/SKILL.md): read $D/state.md and rebuild state before acting.
 

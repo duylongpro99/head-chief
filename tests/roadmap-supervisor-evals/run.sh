@@ -7,7 +7,8 @@
 # A scenario is a folder under scenarios/ with:
 #   build.sh   sourced after the base fixture exists; makes the commits and writes $REPORT.
 #              It may also set PROMPT to replace the default prompt (which hands the model
-#              $REPORT as m2-review's message), and overwrite the $ROOT/bin/herdr stub.
+#              $REPORT as m2-review's message), RUN_DIR to start the model in another folder
+#              than the repository root, and overwrite the $ROOT/bin/herdr stub.
 #   grade.sh   sourced after the run; calls `expect "<what>" <command...>` once per check
 # The base fixture is a throwaway git repository with a supervisor folder in the middle of
 # item M2: session m2-review has just reported. `herdr`, `terminal-notifier` and the
@@ -141,7 +142,7 @@ for sc in "${scenarios[@]}"; do
     R="$ROOT/repo"; D="$R/plans/261123-0900-demo-supervisor"; REPORT="$ROOT/report.txt"
     export EVAL_ROOT="$ROOT" SUPERVISOR_HOME="$ROOT/supervisor" PENDING_POLL_SECONDS=5
     export HERDR_ENV=1 MANAGED_SESSION_DIR="$ROOT/ms"
-    PROMPT=""
+    PROMPT=""; RUN_DIR=""
     build_base
     # shellcheck disable=SC1090
     . "$HERE/scenarios/$sc/build.sh"
@@ -163,7 +164,7 @@ PROMPT
     echo "== $sc · $model"
     rc=0
     if [ "$dry" -eq 0 ]; then
-    ( cd "$R" && PATH="$ROOT/bin:$PATH" exec claude -p "$(cat "$ROOT/prompt.txt")" --model "$model" \
+    ( cd "${RUN_DIR:-$R}" && PATH="$ROOT/bin:$PATH" exec claude -p "$(cat "$ROOT/prompt.txt")" --model "$model" \
           --add-dir "$SKILL" --add-dir "$ROOT" --allowedTools Bash Read Write Edit Glob Grep \
           > "$ROOT/transcript.txt" 2>&1 ) &
       cpid=$!

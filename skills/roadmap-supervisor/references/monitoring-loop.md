@@ -63,7 +63,8 @@ SendMessage, a chat message or a watcher exit).
 `herdr agent get <pane>` reports one of `working`, `idle`, `done`, `blocked` or `unknown`.
 In the rules below, "not working" means `idle` or `done`: both mean the session has ended
 its turn. `blocked` means it sits at an interactive prompt (step 4 above). For `unknown`,
-read the pane with `herdr pane read <pane> --source recent-unwrapped` and judge from what
+read the pane with
+`herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25` and judge from what
 it shows which of the two it is.
 
 **Dispatch did not start.** The dispatch command (`herdr agent prompt`, SKILL.md "Briefs and
@@ -75,7 +76,8 @@ typed but unsubmitted. Herdr returns `agent_prompt_stalled` when the session has
 exits with an error instead:
 
 1. `agent_blocked`: the pane sits at an approval or question dialog and nothing was sent.
-   Read the pane with `herdr pane read <pane> --source recent-unwrapped`, tell the operator
+   Read the pane with
+   `herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25`, tell the operator
    what it shows, and add a ledger item (`references/operator-gate.md`). Do not answer the dialog
    yourself.
 2. `agent_prompt_stalled` or `timeout`: the text may still have been delivered, so do not
