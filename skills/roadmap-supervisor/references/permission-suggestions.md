@@ -99,10 +99,10 @@ Where each scope is written:
 
 - `global`: `~/.claude/settings.json`.
 - `project`: `~/.claude/project-local-allow.json`, which `seed` copies into each project.
-- `shared`: `shared-allow/` in the skill folder (`rules.json` and `files/<sha256>`). A rule is
-  kept as a path from the project root, with a copy of the approved script. The folder is
-  local to this machine and git ignores it. With a symlink install every repo reads the same
-  folder; a copied install has its own, unless `SHARED_ALLOW_DIR` points both at one place.
+- `shared`: `~/.claude/shared-allow/` (`rules.json` and `files/<sha256>`). A rule is kept
+  as a path from the project root, with a copy of the approved script. The folder is local
+  to this machine and shared by every install of the skill. It sits outside every project,
+  so a session that may edit files in a repo, this one included, cannot approve a script.
   `apply` also allows the script in the repo it came from.
 
 ## Shared script rules in another repo

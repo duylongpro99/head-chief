@@ -40,7 +40,7 @@ sync     For a machine without the log hook: run in a project before starting a 
 Paths (env overrides, for tests): PERMISSION_LOG (~/.claude/permission-log.jsonl),
 CLAUDE_USER_SETTINGS (~/.claude/settings.json), PROJECT_ALLOW_FILE
 (~/.claude/project-local-allow.json), PENDING_WATCH (pending-watch.sh next to this file),
-SHARED_ALLOW_DIR (shared-allow/ in the skill folder: rules.json and files/<sha256>).
+SHARED_ALLOW_DIR (~/.claude/shared-allow: rules.json and files/<sha256>).
 State: <dir>/permission-suggestions.json.
 """
 import fnmatch
@@ -62,7 +62,8 @@ LOG = os.environ.get("PERMISSION_LOG", os.path.join(HOME, ".claude/permission-lo
 USER_SETTINGS = os.environ.get("CLAUDE_USER_SETTINGS", os.path.join(HOME, ".claude/settings.json"))
 PROJECT_ALLOW = os.environ.get("PROJECT_ALLOW_FILE", os.path.join(HOME, ".claude/project-local-allow.json"))
 PENDING_WATCH = os.environ.get("PENDING_WATCH", os.path.join(HERE, "pending-watch.sh"))
-SHARED_DIR = os.environ.get("SHARED_ALLOW_DIR", os.path.join(os.path.dirname(HERE), "shared-allow"))
+# Outside every project, so a session that may edit files in a repo cannot approve a script.
+SHARED_DIR = os.environ.get("SHARED_ALLOW_DIR", os.path.join(HOME, ".claude/shared-allow"))
 LOG_MAX_BYTES = 5 * 1024 * 1024
 KEEP_BACKUPS = 3
 
