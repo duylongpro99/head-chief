@@ -217,16 +217,23 @@ done
 echo "{\"permissions\":{\"deny\":[\"Bash(bash $C/scripts/test.sh:*)\"]}}" > "$ROOT/deny.json"
 out="$(CLAUDE_USER_SETTINGS="$ROOT/deny.json" HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
 silent "$out" $rc; check "hook does not allow a script the user settings deny" $? "rc=$rc $out"
+echo "{\"permissions\":{\"ask\":[\"Bash(bash $C/scripts/test.sh:*)\"]}}" > "$ROOT/ask.json"
+out="$(CLAUDE_USER_SETTINGS="$ROOT/ask.json" HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
+silent "$out" $rc; check "hook does not allow a script the user settings ask about" $? "rc=$rc $out"
 mkdir -p "$C/.claude"; echo '{"permissions":{"deny":["Bash(bash:*)"]}}' > "$C/.claude/settings.json"
 out="$(HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
 silent "$out" $rc; check "hook does not allow a script the project settings deny" $? "rc=$rc $out"
 echo '{"permissions":{"ask":["Bash"]}}' > "$C/.claude/settings.json"
 out="$(HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
 silent "$out" $rc; check "hook does not allow a script the project settings always ask about" $? "rc=$rc $out"
-echo "{\"permissions\":{\"ask\":[\"Bash(bash $C/scripts/test.sh:*)\"]}}" > "$ROOT/ask.json"
-out="$(CLAUDE_USER_SETTINGS="$ROOT/ask.json" HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh')"; rc=$?
-silent "$out" $rc; check "hook does not allow a script the user settings ask about" $? "rc=$rc $out"
 rm -rf "$C/.claude"
+for rule in 'ask:Bash(bash scripts/test.sh:*)' 'deny:Bash(bash scripts/test.sh:*)' 'ask:Bash(bash scripts/test.sh --fast)'; do
+  jq -n --arg k "${rule%%:*}" --arg r "${rule#*:}" '{permissions:{($k):[$r]}}' > "$ROOT/rel.json"
+  out="$(CLAUDE_USER_SETTINGS="$ROOT/rel.json" HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh --fast')"; rc=$?
+  silent "$out" $rc; check "hook honours a rule written the way the command is typed: $rule" $? "rc=$rc $out"
+done
+out="$(HOOK_CWD="$C" hook W:p7 Bash 'bash scripts/test.sh --fast')"
+allows "$out"; check "with those rules gone, the same command is allowed again" $? "$out"
 for input in 'not json' '[]' '{"tool_name":"Bash","tool_input":"bash scripts/test.sh"}' \
              "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":[1]},\"cwd\":\"$C\"}" \
              "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"bash scripts/test.sh\"},\"cwd\":7}"; do

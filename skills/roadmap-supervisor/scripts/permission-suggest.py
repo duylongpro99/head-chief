@@ -324,6 +324,8 @@ def matches(rule, patterns):
                 return True
         elif "*" in pat and fnmatch.fnmatchcase(cmd + " x", pat):
             return True
+        elif pat == cmd:
+            return True
     return False
 
 
@@ -434,7 +436,10 @@ def shared_script_approved(data):
         return False
     files = [USER_SETTINGS] + [os.path.join(root, ".claude", n) for n in ("settings.json", "settings.local.json")]
     held = [r for f in files for key in ("deny", "ask") for r in settings_rules(f, key)]
-    return not matches(hit[1], held) and approved(load_store(), prefix, full[len(root) + 1:], full)
+    # The operator writes a rule the way the command is typed, often with a relative path.
+    if matches(hit[1], held) or matches(f"Bash({command}:*)", held):
+        return False
+    return approved(load_store(), prefix, full[len(root) + 1:], full)
 
 
 def sync_project(root, accept=()):

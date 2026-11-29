@@ -120,7 +120,8 @@ hold:
   its interpreter match a stored shared rule, and its current content is one of the
   approved copies;
 - no deny or ask rule in `~/.claude/settings.json` or the project's `.claude/settings.json`
-  or `.claude/settings.local.json` covers it. A bare `Bash` rule covers every command.
+  or `.claude/settings.local.json` covers it, whether the rule names the script by its
+  absolute path or the way the command is typed. A bare `Bash` rule covers every command.
 
 The hook writes no settings file. A script with other content gets the dialog; `sync`
 below shows how to compare and approve it.
