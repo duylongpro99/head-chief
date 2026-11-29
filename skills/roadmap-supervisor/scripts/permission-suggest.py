@@ -303,8 +303,13 @@ def rules_for(entry):
     return []  # file edits, web access and writing tools stay a decision per call
 
 
-def matches(rule, patterns):
-    """True when one of `patterns` (allow or deny rules) already covers `rule`."""
+def matches(rule, patterns, exact=False):
+    """True when one of `patterns` (allow or deny rules) already covers `rule`.
+
+    exact=True also counts a rule without a wildcard that names the command itself. Only
+    the hook's deny and ask check wants that: there, holding more is the safe side, while
+    an exact allow rule such as Bash(ls) does not cover the Bash(ls:*) a suggestion means.
+    """
     if rule in patterns:
         return True
     m = re.fullmatch(r"Bash\((.*):\*\)", rule)
@@ -324,7 +329,7 @@ def matches(rule, patterns):
                 return True
         elif "*" in pat and fnmatch.fnmatchcase(cmd + " x", pat):
             return True
-        elif pat == cmd:
+        elif exact and pat == cmd:
             return True
     return False
 
@@ -437,7 +442,7 @@ def shared_script_approved(data):
     files = [USER_SETTINGS] + [os.path.join(root, ".claude", n) for n in ("settings.json", "settings.local.json")]
     held = [r for f in files for key in ("deny", "ask") for r in settings_rules(f, key)]
     # The operator writes a rule the way the command is typed, often with a relative path.
-    if matches(hit[1], held) or matches(f"Bash({command}:*)", held):
+    if matches(hit[1], held, exact=True) or matches(f"Bash({command}:*)", held, exact=True):
         return False
     return approved(load_store(), prefix, full[len(root) + 1:], full)
 

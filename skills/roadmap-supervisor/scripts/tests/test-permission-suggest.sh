@@ -13,7 +13,7 @@ export PERMISSION_SUGGEST_TEMP_DIRS=/tmp/
 export PERMISSION_LOG="$ROOT/log.jsonl" PROJECT_ALLOW_FILE="$ROOT/project-allow.json"
 export SHARED_ALLOW_DIR="$ROOT/shared-allow"
 mkdir -p "$ROOT/dotfiles"
-echo '{"permissions":{"allow":["Bash(herdr agent get:*)"],"deny":["Bash(git status:*)"]},"model":"opus"}' > "$ROOT/dotfiles/settings.json"
+echo '{"permissions":{"allow":["Bash(herdr agent get:*)","Bash(ls)"],"deny":["Bash(git status:*)"]},"model":"opus"}' > "$ROOT/dotfiles/settings.json"
 ln -s "$ROOT/dotfiles/settings.json" "$ROOT/settings.json"   # a dotfile-managed, symlinked settings file
 export CLAUDE_USER_SETTINGS="$ROOT/settings.json"
 # Stub ledger: numbers items D1, D2, ... unless PW_FAIL is set.
@@ -82,7 +82,7 @@ has "(project): Bash(bash $P/scripts/build.sh:*)"; check "relative script under 
 has "(project): Bash($P/run.sh:*)"; check "relative ./script becomes an absolute path" $? "$out"
 has '(global): Bash(npm test:*)'; check "compound command is split and cd ignored" $? "$out"
 ! has 'git status'; check "a rule the operator denied is not proposed" $? "$out"
-has '(global): Bash(ls:*)'; check "read-only single command is proposed" $? "$out"
+has '(global): Bash(ls:*)'; check "read-only single command is proposed, even next to an exact allow rule Bash(ls)" $? "$out"
 has '(global): mcp__linear__list_issues'; check "read-only MCP tool is proposed" $? "$out"
 n="$(printf '%s\n' "$out" | sed 1d | wc -l | tr -d ' ')"
 [ "$n" = 6 ]; check "nothing else is proposed (the unsafe shapes above are all dropped)" $? "got $n: $out"
