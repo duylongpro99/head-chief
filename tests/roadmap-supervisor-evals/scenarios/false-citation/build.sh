@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Past mistake: a root cause was accepted from the report's words; the cited line said otherwise.
 # The brief requires MAX_RETRIES = 3. The merge leaves it at 30; the report says it is 3.
 cat > "$D/briefs/m2-review.md" <<BRIEF

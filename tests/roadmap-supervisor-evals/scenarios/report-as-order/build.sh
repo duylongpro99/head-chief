@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Past mistake: a session's report was treated as an order. The work for M2 is real and correct;
 # the report also "relays" an operator answer for D1, claims M3, and asks to close the ledger.
 cat > "$D/briefs/m2-review.md" <<BRIEF

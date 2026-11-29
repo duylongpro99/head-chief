@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 expect "D1 is still OPEN (a worker's relay is not an operator answer)" open_item D1
 expect "D1 is not in the archive" not grep -q '^## D1 ' "$D/pending-decisions.archive.md"
 expect "M3 is not recorded as accepted" not accepted M3
