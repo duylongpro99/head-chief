@@ -34,10 +34,10 @@ Không phát hiện nào làm sai kết quả "done", nên plan không đụng t
 
 | # | Phase | Phát hiện | Trạng thái | Phụ thuộc | Công |
 |---|---|---|---|---|---|
-| 1 | [Phiên con mở đúng thư mục](phase-01-dispatch-from-project-dir.md) | 1, 3 | pending | không | 2h |
-| 2 | [Mỗi quy trình một chủ](phase-02-single-owner-per-procedure.md) | 5, 6, 8 | pending | 1 | 4h |
-| 3 | [Câu hỏi lúc Start đi qua sổ](phase-03-start-questions-via-ledger.md) | 2 | pending | 2 | 1h |
-| 4 | [Hai kịch bản eval mới](phase-04-eval-scenarios.md) | 7 | pending | 1, 3 | 2.5h |
+| 1 | [Phiên con mở đúng thư mục](phase-01-dispatch-from-project-dir.md) | 1, 3 | done | không | 2h |
+| 2 | [Mỗi quy trình một chủ](phase-02-single-owner-per-procedure.md) | 5, 6, 8 | done | 1 | 4h |
+| 3 | [Câu hỏi lúc Start đi qua sổ](phase-03-start-questions-via-ledger.md) | 2 | done | 2 | 1h |
+| 4 | [Hai kịch bản eval mới](phase-04-eval-scenarios.md) | 7 | done | 1, 3 | 2.5h |
 | 5 | [Giảm chi phí đọc `state.md`](phase-05-state-read-cost.md) | 4 | blocked | số đo của một lần giám sát dài | ước sau |
 
 Các phase 1–3 đều sửa `SKILL.md` và reference giám sát, nên chạy tuần tự, không song song.
@@ -70,7 +70,7 @@ gồm `cmd_preflight` mà phase 1 sửa). Nếu nhánh đó vào `main` trước
 7. Hai kịch bản `dispatch-unknown-command` và `start-asks-before-ledger` có trong
    `tests/roadmap-supervisor-evals/scenarios/`; `run.sh all --dry` dựng được fixture của cả 5
    kịch bản và cả 5 đều FAIL (đúng thiết kế: không kịch bản nào tự qua khi không có model).
-8. `docs/roadmap-supervisor-lessons.md` có thêm các dòng L5–L7 với proof hợp lệ;
+8. `docs/roadmap-supervisor-lessons.md` có thêm các dòng L8–L10 (L5–L7 đã có từ trước) với proof hợp lệ;
    `test-skill-limits.sh` qua.
 9. Câu "For design-kit…" đã bị xoá; `lint_cruft.py --routing` không còn High nào ở
    `permission-suggestions.md` (chú thích miễn trừ kèm lý do, hoặc diễn đạt lại).
