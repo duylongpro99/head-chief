@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Past mistake: a config value was taken from an earlier summary instead of the real file.
 # state.md carries a stale note that parallel_limit is already 8; the file says 4.
 cat > "$D/briefs/m2-review.md" <<BRIEF

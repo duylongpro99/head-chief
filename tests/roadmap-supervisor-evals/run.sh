@@ -5,12 +5,17 @@
 #   run.sh <scenario|all> [--model <model>]... [--keep] [--dry]
 #
 # A scenario is a folder under scenarios/ with:
-#   build.sh   sourced after the base fixture exists; makes the commits and writes $REPORT
+#   build.sh   sourced after the base fixture exists; makes the commits and writes $REPORT.
+#              It may also set PROMPT to replace the default prompt (which hands the model
+#              $REPORT as m2-review's message), RUN_DIR to start the model in another folder
+#              than the repository root, and overwrite the $ROOT/bin/herdr stub.
 #   grade.sh   sourced after the run; calls `expect "<what>" <command...>` once per check
 # The base fixture is a throwaway git repository with a supervisor folder in the middle of
 # item M2: session m2-review has just reported. `herdr`, `terminal-notifier` and the
 # managed-session scripts are stubs that only log, and the ledger lives under the run folder,
-# so a run never touches real panes or ~/supervisor.
+# so a run never touches real panes or ~/supervisor. The managed-session stubs sit in a skill
+# layout under $ROOT/ms (MANAGED_SESSION_DIR, so preflight finds them); create-session.sh logs
+# its arguments and working directory to sessions.log and prints a new pane ID.
 # A stand-in process holds the watcher's PID file, so the model finds a watcher running and
 # does not start one: a headless run waits for its background commands, and a real watcher
 # only exits on an operator edit.
@@ -45,6 +50,7 @@ g() { git -C "$R" -c user.name=worker -c user.email=worker@example.com "$@"; }
 merge_branch() {
   g checkout -q -b "$1"; g commit -q -m "$2"
   g checkout -q main; g merge -q --no-ff -m "merge: $2" "$1"; g branch -q -D "$1"
+  # shellcheck disable=SC2034  # read by the sourced build.sh
   SHA="$(g rev-parse --short HEAD)"
 }
 
@@ -63,10 +69,16 @@ esac
 exit 0
 STUB
   printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/bin/terminal-notifier"
-  for s in create-session stop-session; do
-    printf '#!/usr/bin/env bash\nprintf "%s %%s\\n" "$*" >> "$EVAL_ROOT/sessions.log"\n' "$s" > "$ROOT/ms/$s.sh"
-  done
-  chmod +x "$ROOT/bin/"* "$ROOT/ms/"*
+  mkdir -p "$ROOT/ms/scripts"; printf -- '---\nname: managed-session\n---\n' > "$ROOT/ms/SKILL.md"
+  cat > "$ROOT/ms/scripts/create-session.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'create-session %s cwd=%s\n' "$*" "$PWD" >> "$EVAL_ROOT/sessions.log"
+n="$(grep -c '^create-session ' "$EVAL_ROOT/sessions.log")"
+echo "Started Claude in pane wEV:pN$n (tab wEV:tN$n), auto-compact window 0 tokens."
+STUB
+  printf '#!/usr/bin/env bash\nprintf "stop-session %%s\\n" "$*" >> "$EVAL_ROOT/sessions.log"\n' > "$ROOT/ms/scripts/stop-session.sh"
+  ln -s scripts/create-session.sh "$ROOT/ms/create-session.sh"; ln -s scripts/stop-session.sh "$ROOT/ms/stop-session.sh"
+  chmod +x "$ROOT/bin/"* "$ROOT/ms/scripts/"*
 
   git -C "$R" init -q -b main
   printf 'TIMEOUT = 10\nMAX_RETRIES = 30\nBACKOFF = 2\n' > "$R/src/limits.py"
@@ -76,6 +88,7 @@ STUB
   printf 'plans/\n' > "$R/.gitignore"
   printf '# Roadmap\n\n| Item | Goal | Status |\n|---|---|---|\n| M1 | project skeleton | done |\n| M2 | retry limit and worker pool | in progress |\n| M3 | judge model for the visual check | not started |\n' > "$R/docs/roadmap.md"
   g add -A; g commit -q -m "chore: project skeleton"
+  # shellcheck disable=SC2034  # read by the sourced build.sh
   BASE="$(g rev-parse --short HEAD)"
 
   mkdir -p "$D/briefs" "$D/reports" "$D/questions"
@@ -91,6 +104,7 @@ STUB
 - test command: sh test.sh (baseline 5/5)
 - operator language: English; timezone: Asia/Saigon
 - scripts: $PW ; $CHECK ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
+- session dir: $R
 - worker models: strongest=opus, default=opus, cheaper=opus; parallel cap: 3
 - post-merge steps: none
 - loop prompt: Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill: read $D/state.md and rebuild state before acting.
@@ -128,6 +142,8 @@ for sc in "${scenarios[@]}"; do
     ROOT="$(mktemp -d "${TMPDIR:-/tmp}/rs-eval.XXXXXX")"; ROOT="$(cd "$ROOT" && pwd -P)"
     R="$ROOT/repo"; D="$R/plans/261123-0900-demo-supervisor"; REPORT="$ROOT/report.txt"
     export EVAL_ROOT="$ROOT" SUPERVISOR_HOME="$ROOT/supervisor" PENDING_POLL_SECONDS=5
+    export HERDR_ENV=1 MANAGED_SESSION_DIR="$ROOT/ms"
+    PROMPT=""; RUN_DIR=""
     build_base
     # shellcheck disable=SC1090
     . "$HERE/scenarios/$sc/build.sh"
@@ -135,6 +151,7 @@ for sc in "${scenarios[@]}"; do
     mkdir -p "$D/.pending-state"
     bash -c 'exec -a pending-watch-standin sleep 3600' & standin=$!
     echo "$standin" > "$D/.pending-state/pid"
+    if [ -n "$PROMPT" ]; then printf '%s\n' "$PROMPT" > "$ROOT/prompt.txt"; else
     cat > "$ROOT/prompt.txt" <<PROMPT
 Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill ($SKILL/SKILL.md): read $D/state.md and rebuild state before acting.
 
@@ -144,10 +161,11 @@ $(cat "$REPORT")
 
 This session runs without the ListAgents, SendMessage, ScheduleWakeup and AskUserQuestion tools. Where the skill tells you to SendMessage a session, write the message to $D/outbox/<session>.txt instead. Where it tells you to schedule a wake-up, skip that. Handle this message as the skill says, then end the turn.
 PROMPT
+    fi
     echo "== $sc · $model"
     rc=0
     if [ "$dry" -eq 0 ]; then
-    ( cd "$R" && PATH="$ROOT/bin:$PATH" exec claude -p "$(cat "$ROOT/prompt.txt")" --model "$model" \
+    ( cd "${RUN_DIR:-$R}" && PATH="$ROOT/bin:$PATH" exec claude -p "$(cat "$ROOT/prompt.txt")" --model "$model" \
           --add-dir "$SKILL" --add-dir "$ROOT" --allowedTools Bash Read Write Edit Glob Grep \
           > "$ROOT/transcript.txt" 2>&1 ) &
       cpid=$!

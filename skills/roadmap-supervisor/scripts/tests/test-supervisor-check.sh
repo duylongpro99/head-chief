@@ -192,6 +192,13 @@ if has "loop: running" && ! has "The loop is paused" && ! has "TBD value" && has
 else fail "resume reads loop and TBD from Config only, and does not call sessions gone when the pane list is empty" "$OUT"; fi
 
 total=$((total + 1))
+if has "no session dir" && has "write its Session directory into Config"; then
+  printf '# State\n## Config\n- session dir: /tmp/project\nloop: running\n' > "$D/state.md"; run "$CHECK" resume "$D"
+  if ! has "no session dir"; then ok "resume asks for the session dir when Config has none, and only then"
+  else fail "resume asks for the session dir when Config has none, and only then" "with a session dir: $OUT"; fi
+else fail "resume asks for the session dir when Config has none, and only then" "without a session dir: $OUT"; fi
+
+total=$((total + 1))
 if grep -qF 'Câu hỏi: 100% of $HOME and `x`?' "$(cat "$D/ledger.path")"; then ok "add --file keeps %, \$ and backticks literal"
 else fail "add --file keeps %, \$ and backticks literal" "$(cat "$(cat "$D/ledger.path")")"; fi
 
@@ -281,6 +288,16 @@ total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV= MANAGED_SESSION_DIR= "$CHECK"
 if [ "$RC" -eq 1 ] && has "FAIL: HERDR_ENV is not 1" && has "FAIL: managed-session skill not installed" && has "PREFLIGHT FAIL"; then
   ok "preflight exits 1 and names each failure when Herdr and managed-session are missing"
 else fail "preflight exits 1 and names each failure when Herdr and managed-session are missing" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); OUT="$(cd "$ROOT" && HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR="" "$CHECK" preflight pf-project 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF "Session directory: $P1  (run create-session.sh from here)"; then
+  ok "preflight prints the absolute session directory for a relative project path"
+else fail "preflight prints the absolute session directory for a relative project path" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV=1 "$CHECK" preflight "$ROOT/pf-missing" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && has "FAIL: no such project folder" && has "PREFLIGHT FAIL"; then
+  ok "preflight fails like its other checks when the project folder does not exist"
+else fail "preflight fails like its other checks when the project folder does not exist" "rc=$RC $OUT"; fi
 
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

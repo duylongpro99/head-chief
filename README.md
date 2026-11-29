@@ -222,7 +222,7 @@ skills/
     evals/                 # Skill evaluation cases
   roadmap-supervisor/
     SKILL.md               # Supervisor flow: shape, start, briefs, monitoring, operator gate, cleanup
-    references/            # start, brief-template, role-skill-map, monitoring-and-operator-gate, pending-decisions-format
+    references/            # start, brief-template, role-skill-map, monitoring-loop, operator-gate, pending-decisions-format, permission-suggestions
     scripts/               # pending-watch.sh (no-model ledger watcher and writer), supervisor-check.sh
                            # (setup, resume, accept/confirm gate), resume-rules.txt, and their tests
   ak-proposal-review/      # Standalone: local HTML proposal review

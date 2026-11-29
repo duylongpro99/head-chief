@@ -15,14 +15,17 @@
 #   the managed-session skill's create-session.sh and stop-session.sh, searched in
 #   $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills, ~/.agents/skills) and
 #   checks each role skill of references/role-skill-map.md in <project>/.claude/skills or
-#   ~/.claude/skills. Prints the paths to record in Config and each missing role skill.
-#   Exits 1 only when Herdr or a script is missing; a missing role skill is a warning.
+#   ~/.claude/skills. Prints the paths to record in Config, the absolute session directory
+#   (the folder create-session.sh must run from: a new session takes the current directory and
+#   sees only the skills installed there) and each missing role skill.
+#   Exits 1 only when the project folder, Herdr or a script is missing; a missing role skill is a warning.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
-#   commits not checked yet, the loop state and TBD values in state.md, the sessions.md rows
+#   commits not checked yet, the loop state, TBD values and a missing session dir in state.md
+#   Config, the sessions.md rows
 #   still running and whether their panes exist, the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
 #   and the rules in resume-rules.txt. It changes nothing.
@@ -59,7 +62,10 @@ SCAN="$HERE/secret-scan.sh"
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
-[ -d "$DIR" ] || die "no such folder: $DIR"
+if [ ! -d "$DIR" ]; then
+  [ "$cmd" = preflight ] || die "no such folder: $DIR"
+  echo "FAIL: no such project folder: $DIR"; echo "RESULT: PREFLIGHT FAIL; tell the operator and stop"; exit 1
+fi
 DIR="$(cd "$DIR" && pwd -P)"
 CHECK="$DIR/.check"
 
@@ -109,6 +115,7 @@ cmd_preflight() {
   for s in "$PW" "$SELF" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
     if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
   done
+  echo "Session directory: $proj  (run create-session.sh from here)"
   [ -n "$ms" ] || { echo "FAIL: managed-session skill not installed (no executable scripts/create-session.sh and stop-session.sh under \$MANAGED_SESSION_DIR, $proj/.claude/skills, ~/.claude/skills or ~/.agents/skills)"; fails=1; }
   echo "Role skills:"
   for name in $(grep -oE '`/[A-Za-z0-9_-]+`' "$map" | tr -d '`/' | awk '!seen[$0]++'); do
@@ -173,7 +180,12 @@ cmd_resume() {
     echo "${line:-loop: not recorded in state.md Config}"
     if printf '%s\n' "$config" | grep -q 'TBD'; then
       echo "state.md Config: has TBD value(s)"
-      add_do "Settle the TBD values: steps 14 to 17 of references/start.md. Open no session before that."
+      add_do "Settle the TBD values: steps 14 to 19 of references/start.md. Open no session before that."
+    fi
+    # Runs started before preflight printed a session directory have none in Config.
+    if ! printf '%s\n' "$config" | grep -qi 'session dir'; then
+      echo "state.md Config: no session dir"
+      add_do "Config has no session dir: run $(q "$SELF") preflight <project path> and write its Session directory into Config before you open a session."
     fi
     case "$line" in "loop: paused") PAUSED=1 ;; *) PAUSED=0 ;; esac
   else
@@ -238,7 +250,7 @@ cmd_resume() {
   if [ "${PAUSED:-0}" -eq 1 ]; then
     add_do "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
   fi
-  add_do "Continue with \"On each wake-up or message\" in references/monitoring-and-operator-gate.md (read it first if its text is not in this conversation)."
+  add_do "Continue with \"On each wake-up or message\" in references/monitoring-loop.md (read it first if its text is not in this conversation)."
   echo "DO now, in order:"
   printf '%s\n' "${do_lines[@]}"
   if [ -f "$HERE/resume-rules.txt" ]; then
@@ -425,7 +437,7 @@ cmd_accept() {
   if [ "${#fails[@]}" -gt 0 ]; then
     rm -f "$CHECK/pending/$item"
     echo "RESULT: FAIL (${#fails[@]}). $item is NOT done. Nothing was recorded."
-    echo "Next: follow \"A report that fails a check\" in references/monitoring-and-operator-gate.md."
+    echo "Next: follow \"A report that fails a check\" in references/monitoring-loop.md."
     exit 1
   fi
   local newv="$head"
@@ -437,7 +449,7 @@ cmd_accept() {
   echo "  1. Compare every EVIDENCE line above with what the report claims about it. A mismatch fails the report."
   echo "  2. Do the checks the script cannot do: a config value read from the real file, the test count against the baseline, the roadmap row or phase status, worktree and branch removed, processes stopped."
   echo "  3. Only when all of that holds: $(q "$SELF") confirm $(q "$DIR") $(q "$item")"
-  echo "  If something does not hold, do not confirm: follow \"A report that fails a check\" in references/monitoring-and-operator-gate.md."
+  echo "  If something does not hold, do not confirm: follow \"A report that fails a check\" in references/monitoring-loop.md."
 }
 
 cmd_confirm() {
