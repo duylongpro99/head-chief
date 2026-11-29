@@ -238,7 +238,7 @@ There are two ways the loop stops. Both use `ScheduleWakeup` with `stop: true`.
 4. When an answer arrives, record it ("Handling answers" in `references/operator-gate.md`). If it unblocks an item, start
    its session, write "loop: running" in Config, and start the loop again: call
    `ScheduleWakeup` with the loop prompt from Config and the cadence above. If that call is
-   refused, start the loop as step 16 of `references/start.md` says. If the answer unblocks
+   refused, start the loop as step 18 of `references/start.md` says. If the answer unblocks
    nothing, stay paused.
 
 **Finish.** Every requested item (roadmap row or plan phase) is done and checked, or the

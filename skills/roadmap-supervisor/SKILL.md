@@ -41,7 +41,7 @@ one matches. When `<dir>/state.md` exists, never run Start again. Rebuild state 
 1. Read `<dir>/state.md` and `<dir>/sessions.md`.
 2. Run `supervisor-check.sh resume <dir>`. Do every line under "DO now", in order, and keep to the rules it prints at the end. Do not Read the whole ledger.
 3. If the text of `references/monitoring-loop.md` or `references/operator-gate.md` is not in this conversation (not Read since the last compaction or restart), read that file in full. The same goes for `references/brief-template.md` before a brief, and `references/pending-decisions-format.md` before acting on `pending-watch.sh` output you do not recognise.
-4. If Config in `state.md` still has a `TBD` value, do the steps of `references/start.md` that settle it (14 to 17). This finishes Start; it does not run it again. Open no session while a worker model or the parallel cap is `TBD`.
+4. If Config in `state.md` still has a `TBD` value, do the steps of `references/start.md` that settle it (14 to 19). This finishes Start; it does not run it again. Open no session while a worker model or the parallel cap is `TBD`.
 5. Continue with "On each wake-up or message" in `references/monitoring-loop.md`. If Config says "loop: paused" and no new answer unblocks an item, schedule no wake-up and end the turn.
 
 If the folder has `sessions.md` but no `state.md` (an older run of this skill), do step 8 of
@@ -68,10 +68,10 @@ a phase".
 ## Start
 
 Run Start only when no `state.md` exists for this work (see Resume). Read
-`references/start.md` and do its 17 steps in order: preflight, read the source, create the
+`references/start.md` and do its 19 steps in order: preflight, read the source, create the
 supervisor folder with `state.md` and `sessions.md`, start the ledger and its watcher, read
-the monitoring reference, ask the operator for worker models and the parallel cap, start the
-loop, open the first session.
+the two references, then put the worker models and the parallel cap to the operator as ledger
+items (never before the ledger exists), start the loop, open the first session.
 
 `<dir>/state.md` is what you rebuild from. It has three parts, Config, Items and Decisions,
 whose contents are set by step 8 of `references/start.md`; `<dir>/sessions.md` has one row per

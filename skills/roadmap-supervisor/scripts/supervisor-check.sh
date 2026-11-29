@@ -179,7 +179,7 @@ cmd_resume() {
     echo "${line:-loop: not recorded in state.md Config}"
     if printf '%s\n' "$config" | grep -q 'TBD'; then
       echo "state.md Config: has TBD value(s)"
-      add_do "Settle the TBD values: steps 14 to 17 of references/start.md. Open no session before that."
+      add_do "Settle the TBD values: steps 14 to 19 of references/start.md. Open no session before that."
     fi
     case "$line" in "loop: paused") PAUSED=1 ;; *) PAUSED=0 ;; esac
   else
