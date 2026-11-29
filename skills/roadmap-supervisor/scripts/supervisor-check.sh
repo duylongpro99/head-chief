@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # supervisor-check.sh — the mechanical checks of a roadmap supervisor, without calling any model.
 #
+#   supervisor-check.sh preflight <project path>
 #   supervisor-check.sh setup  <dir> --repo <path> --main <branch> [--test '<command>']
 #   supervisor-check.sh resume <dir>
 #   supervisor-check.sh accept <dir> <item> <sha> [--merge] [--also <sha>]... [--running <sha>]...
@@ -9,6 +10,13 @@
 #   supervisor-check.sh confirm <dir> <item>
 #   supervisor-check.sh accepted <dir>
 #
+# preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
+#   resolves the four script paths (this skill's pending-watch.sh and supervisor-check.sh, and
+#   the managed-session skill's create-session.sh and stop-session.sh, searched in
+#   $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills, ~/.agents/skills) and
+#   checks each role skill of references/role-skill-map.md in <project>/.claude/skills or
+#   ~/.claude/skills. Prints the paths to record in Config and each missing role skill.
+#   Exits 1 only when Herdr or a script is missing; a missing role skill is a warning.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
@@ -78,6 +86,37 @@ matches() {
     if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]] || [[ "$f" == $p ]]; then return 0; fi
   done
   return 1
+}
+
+# skill_dir <project> <name>: the first folder holding the installed skill <name>, if any.
+skill_dir() {
+  local d
+  for d in "$1/.claude/skills/$2" "$HOME/.claude/skills/$2" "$HOME/.agents/skills/$2"; do
+    [ -f "$d/SKILL.md" ] && { echo "$d"; return 0; }
+  done
+  return 1
+}
+
+cmd_preflight() {
+  local proj="$DIR" fails=0 ms="" d s name map="$HERE/../references/role-skill-map.md"
+  [ "${HERDR_ENV:-}" = 1 ] || { echo "FAIL: HERDR_ENV is not 1; this skill needs a session inside Herdr"; fails=1; }
+  for d in "${MANAGED_SESSION_DIR:-}" "$proj/.claude/skills/managed-session" \
+           "$HOME/.claude/skills/managed-session" "$HOME/.agents/skills/managed-session"; do
+    [ -n "$d" ] && [ -x "$d/scripts/create-session.sh" ] && [ -x "$d/scripts/stop-session.sh" ] \
+      && { ms="$(cd "$d" && pwd -P)"; break; }
+  done
+  echo "Script paths (record them in Config):"
+  for s in "$PW" "$SELF" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
+    if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
+  done
+  [ -n "$ms" ] || { echo "FAIL: managed-session skill not installed (no executable scripts/create-session.sh and stop-session.sh under \$MANAGED_SESSION_DIR, $proj/.claude/skills, ~/.claude/skills or ~/.agents/skills)"; fails=1; }
+  echo "Role skills:"
+  for name in $(grep -oE '`/[A-Za-z0-9_-]+`' "$map" | tr -d '`/' | awk '!seen[$0]++'); do
+    if d="$(skill_dir "$proj" "$name")"; then echo "  ok $name ($d)"
+    else echo "  MISSING $name: dispatch that role with the brief alone and record it in Decisions"; fi
+  done
+  if [ "$fails" -eq 0 ]; then echo "RESULT: PREFLIGHT PASS"; else echo "RESULT: PREFLIGHT FAIL; tell the operator and stop"; fi
+  return "$fails"
 }
 
 cmd_setup() {
@@ -422,6 +461,7 @@ cmd_confirm() {
 cmd_accepted() { [ -s "$DIR/accepted.tsv" ] && cat "$DIR/accepted.tsv"; return 0; }
 
 case "$cmd" in
+  preflight) cmd_preflight ;;
   setup) cmd_setup "$@" ;;
   resume) cmd_resume ;;
   accept) cmd_accept "$@" ;;
