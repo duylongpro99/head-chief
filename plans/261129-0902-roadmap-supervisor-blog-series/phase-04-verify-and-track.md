@@ -1,6 +1,6 @@
 ---
 title: "Phase 4: Verify PRs and track"
-status: todo
+status: done
 ---
 
 # Phase 4: Verify PRs and track
@@ -24,10 +24,10 @@ Check that every PR built, read the previews, and leave a clear state for the bl
 
 ## Todo
 
-- [ ] CI and preview for 9 PRs
-- [ ] Rendering fixes applied
-- [ ] Privacy pass on returned bodies
-- [ ] Merge list handed to the user
+- [x] CI and preview for 9 PRs
+- [x] Rendering fixes applied
+- [x] Privacy pass on returned bodies
+- [x] Merge list handed to the user
 
 ## Success Criteria
 

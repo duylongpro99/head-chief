@@ -106,7 +106,7 @@ Lần sau, khi lệnh đúng là một lần chạy script đã duyệt với n�
 
 </Stepper>
 
-<SelfCheck question="Vì sao `./scripts/x.sh && echo ok` vẫn hiện hộp thoại dù `x.sh` đã được duyệt?">
+<SelfCheck question="Vì sao “./scripts/x.sh && echo ok” vẫn hiện hộp thoại dù x.sh đã được duyệt?">
 
 Vì hook chỉ trả lời cho đúng một lần chạy script. Đây là lệnh ghép, và lệnh ghép không bao giờ được hook trả lời, nên hộp thoại hiện như thường.
 
