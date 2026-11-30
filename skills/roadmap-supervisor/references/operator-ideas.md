@@ -22,7 +22,9 @@ one of its options in another form (`d3 a`, `D3 → A`) is an answer: handle it 
    and time, to `<dir>/ideas/<topic>.txt` with the Write tool.
 2. Find what it touches, reading only Items in `state.md`, `sessions.md`, and the dependency
    and file-ownership tables of the plan (or the roadmap rows). Name each touched item as
-   outside the source, not yet opened, or with a session that is not stopped. When these do
+   outside the source, done, not yet opened, or with a session that is not stopped. A done
+   item is not reopened or held: a change to it becomes new scope, a new item in Items, once
+   the `D<n>` is answered. When these do
    not tell you, the impact is unknown: hold nothing, and make naming the touched items the
    first job of the advise brief.
 3. Outside the source, and the operator did not ask to add it to this supervision: append one
@@ -38,10 +40,10 @@ one of its options in another form (`d3 a`, `D3 → A`) is an answer: handle it 
      "A (recommended): apply what the advise report recommends", "B: drop the idea" and
      "C: defer it to `follow-ups.md`". Then open the advise session (below).
 5. Add one line to Decisions in `state.md`: `idea D<n> (<topic>): open; advise: open | queued
-   | none; touches: <items>`. Update it when the advise session opens or stops and when the
-   `D<n>` is answered. While such a line says `open`, the supervision does not Finish on its
-   own: when every other item is done, pause instead ("Stopping the loop" in
-   `references/monitoring-loop.md`).
+   | none; touches: <items>`. Update it when the advise session opens or stops. It stays
+   `open` after the `D<n>` is answered, until the answer is applied ("After the answer").
+   While such a line says `open`, the supervision does not Finish on its own: when every
+   other item is done, pause instead ("Stopping the loop" in `references/monitoring-loop.md`).
 6. Hold what is touched and not yet opened: write "waiting on D<n>" in its status in Items and
    do not dispatch it. For a touched session that is running: send it nothing, change no
    brief, do not stop it, and accept its report as usual.
@@ -72,8 +74,10 @@ one of its options in another form (`d3 a`, `D3 → A`) is an answer: handle it 
    its normal state: never answer its prompt and never replace it. Ask it for its report only
    once its `D<n>` is answered. `monitoring-loop.md` carries the same exemption. If its pane
    is gone before a report, record it as steps 1 to 3 of "Gone, or cannot continue" say, open
-   no `-2` session, and tell the operator: the advice is lost, they may ask you to reopen it
-   or answer the `D<n>` with B or C.
+   no `-2` session, and tell the operator the advice is lost. While the `D<n>` is OPEN they
+   may ask you to reopen it or answer B or C. When they already answered A, add a new ledger
+   item for the same idea with the options "reopen the advise session", "drop" and "defer",
+   and move the idea's Decisions line and held items to the new `D<n>`.
 6. When its report arrives: save it to `<dir>/reports/<topic>-advise.txt`, stop the session,
    set its row to `stopped`, and tell the operator in chat the `D<n>`, the recommendation in
    three to five lines, the path, and the answer to type. Run no `accept`: it made no commit
@@ -83,7 +87,9 @@ one of its options in another form (`d3 a`, `D3 → A`) is an answer: handle it 
 
 ## After the answer
 
-Record it as "Handling answers" in `references/operator-gate.md` says, then:
+Record it as "Handling answers" in `references/operator-gate.md` says, then apply it as
+below. Until the answer is applied, the held items stay held and the idea's Decisions line
+stays `open`.
 
 - "Apply what the advise report recommends" before the report has arrived: ask the advise
   session for its report now, and apply it when it arrives.
@@ -99,5 +105,8 @@ Record it as "Handling answers" in `references/operator-gate.md` says, then:
   round.
 - Dropped or deferred: one line in `follow-ups.md` when deferred. If its advise session is
   still open, stop it.
-- In every case remove "waiting on D<n>" from the held items, set the idea's Decisions line
-  to `answered`, and add the decision to Decisions in `state.md`.
+- Applied means: the advise report has arrived where the answer depends on it, and the
+  `-replan` session's change is verified where one runs, or the scope is sent or its new
+  session opened. Dropped or deferred is applied once recorded.
+- Once applied, remove "waiting on D<n>" from the held items, set the idea's Decisions line
+  to `closed: <applied | dropped | deferred>`, and add the decision to Decisions in `state.md`.

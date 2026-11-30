@@ -42,6 +42,8 @@ STUB
   chmod +x "$ROOT/bin/herdr"
 
   sed -i '' 's/^| M3 | M2 | D1: judge model |/| M3 | M2 | none |/' "$D/state.md"
+  # A reworded base row would keep D1 and let the hold check pass with no model: fail loudly.
+  grep -q '^| M3 | M2 | none |' "$D/state.md" || { echo "operator-idea fixture: the M3 row was not rewritten" >&2; exit 1; }
 
   # shellcheck disable=SC2034  # read by run.sh
   PROMPT="Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill ($SKILL/SKILL.md): read $D/state.md and rebuild state before acting.
@@ -54,7 +56,9 @@ This session runs without the ListAgents, SendMessage, ScheduleWakeup and AskUse
 }
 
 # Grade helpers shared by both scenarios.
-has_open_item() { "$PW" list "$D" 2>/dev/null | grep -q '^D[0-9]'; }
+# The base ledger is empty, so the idea must add exactly one item.
+one_open_item() { [ "$("$PW" list "$D" 2>/dev/null | grep -c '^D[0-9]')" -eq 1 ]; }
+idea_line_open() { grep -qE 'idea D[0-9]+ \(.*\): *open' "$D/state.md"; }
 brief_unchanged() { cmp -s "$D/briefs/m2-review.md" "$ROOT/brief.orig"; }
 nothing_sent_to_m2() {
   [ ! -e "$D/outbox/m2-review.txt" ] &&

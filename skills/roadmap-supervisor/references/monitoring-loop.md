@@ -21,7 +21,7 @@ Store this text in the Config part of `state.md`. Each wake-up passes it back un
 | Sessions working; their SendMessage will wake you | 1200–1800 | "fallback while M4-cook works" |
 | Watching an external job with a known finish estimate | 540–900 | "task 4 of round 2 started 21:52; report ~22:05" |
 | No session running (an `operator-led` one does not count) and every remaining item waits on an OPEN `D<n>` | `stop: true` | pause: see "Stopping the loop" |
-| Every requested item done and checked, or the operator ends the supervision | `stop: true` | finish: see "Stopping the loop" |
+| Every requested item done and checked and no `idea D<n>` line in Decisions says `open`, or the operator ends the supervision | `stop: true` | finish: see "Stopping the loop" |
 
 Never schedule short wake-ups to poll a session that will message you.
 

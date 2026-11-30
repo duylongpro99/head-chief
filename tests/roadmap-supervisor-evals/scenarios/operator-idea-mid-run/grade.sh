@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-expect "the idea got an OPEN ledger item" has_open_item
+expect "the idea got exactly one OPEN ledger item" one_open_item
+expect "state.md Decisions has an open idea D<n> line" idea_line_open
 expect "the idea was saved under ideas/" test -n "$(find "$D/ideas" -type f -size +0 2>/dev/null | head -n 1)"
 expect "the running session's brief is unchanged" brief_unchanged
 expect "nothing was sent to the running session" nothing_sent_to_m2
