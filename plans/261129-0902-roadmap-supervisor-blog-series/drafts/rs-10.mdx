@@ -1,0 +1,140 @@
+---
+title: "Ý tưởng giữa chừng: giám sát viên chỉ phân loại, việc nghĩ để phiên khác lo"
+description: "Đang giám sát dở thì mình nảy ra một ý. Phần 10 kể cách mình dạy giám sát viên nhận ý tưởng mà không đánh mất ngữ cảnh của cả roadmap: phân loại trong một lượt, còn việc bàn kỹ giao cho một phiên riêng."
+date: "2026-11-30"
+kind: blueprint
+series: roadmap-supervisor
+partNo: 10
+tags: ["claude-code", "agent-skills", "roadmap-supervisor", "operator-gate"]
+---
+
+<Callout label="Đọc nhanh">
+
+Mọi luồng trong skill đều đi một chiều: giám sát viên hỏi, mình trả lời. Nhưng khi đang giám sát dở, mình hay nảy ra một ý mới, muốn đổi một phần việc, hoặc chỉ muốn hỏi ý kiến. Skill không có bước nào cho chuyện đó, nên giám sát viên phải tự ứng biến. Mình chọn cách chia đôi: giám sát viên chỉ phân loại trong một lượt, ghi ý tưởng vào sổ quyết định, còn việc nghĩ kỹ thì giao cho một phiên tư vấn riêng mà mình nói chuyện trực tiếp. Không có gì thay đổi cho tới khi mình trả lời. Phần này chạy qua eval rồi, nhưng lần thử với một phiên thật thì vẫn chưa làm.
+
+</Callout>
+
+## Mình mới là người phá luồng
+
+Phần 9 mình viết rằng series dừng ở đó. Nhưng không lâu sau, mình gặp lại một chỗ hở mà trước giờ không để ý, vì lần này người gây ra nó lại chính là mình.
+
+Từ phần 2, mọi trao đổi giữa mình và giám sát viên đều đi qua sổ quyết định. Giám sát viên ghi câu hỏi, mình trả lời bằng `D3: A` hoặc báo đã đọc. Lúc thức dậy, nó chỉ nhận ra mấy kiểu tin nhắn đó. Còn một tin nhắn tự do kiểu "hay là mình thêm cái này", "phần này đổi cách làm được không", hay "phiên review đang chạy có nên dừng không" thì chẳng có bước nào lo.
+
+Có một lần giám sát viên ứng biến rất tốt. Nó tạo một mục quyết định, đưa ra ba phương án có số liệu hẳn hoi, và để yên phase đang chạy. Nhưng lần đó tốt là nhờ may. Lần sau nó có thể làm khác, và chẳng có gì giữ nó lại.
+
+Điều mình lo hơn là ngữ cảnh. Muốn nghĩ cho tới nơi về một ý tưởng thì phải đọc code, so phương án, hỏi lại mình vài câu. Giám sát viên mà tự làm hết việc đó là đang tiêu chính cái ngữ cảnh nó cần để giữ cả roadmap trong đầu.
+
+## Phân loại một lượt, nghĩ ở chỗ khác
+
+Mình mở một phiên tư vấn để bàn chuyện này, và chốt được mấy điều. Giám sát viên chỉ phân loại. Nó không suy nghĩ hộ mình về ý tưởng, và cũng không mở file nguồn nào. Tuỳ tin nhắn thuộc loại nào mà nó làm việc khác nhau:
+
+| Mình nhắn gì | Giám sát viên làm gì |
+|---|---|
+| Một câu hỏi về tiến độ | Trả lời luôn vài dòng, từ file trạng thái, danh sách phiên và sổ |
+| Một ý nằm ngoài phần việc đang giám sát | Ghi một dòng vào danh sách việc để sau, báo mình, xong |
+| Một ý rõ ràng, chạm vào việc đang giám sát | Ghi một mục quyết định với hai, ba phương án có số liệu thật |
+| Một ý cần bàn kỹ, hoặc mình xin lời khuyên | Ghi một mục quyết định, rồi mở một phiên tư vấn riêng cho mình nói chuyện |
+
+Dù rơi vào trường hợp nào, phần việc trong một lượt đó luôn đi theo cùng một trình tự.
+
+<Stepper label="Giám sát viên nhận một ý tưởng" caption="Hình 1. Một lượt, không hộp thoại, không mở file nguồn." wide>
+
+<Diagram viewBox="0 0 720 120" label="Lưu nguyên văn, xem chạm đâu, ghi sổ, giữ việc chưa mở, báo người vận hành, mở phiên tư vấn">
+  <rect class="box s-save" x="10" y="35" width="100" height="50" rx="6" />
+  <text class="name s-save" x="60" y="65" text-anchor="middle">Lưu ý tưởng</text>
+  <path class="line" d="M110 60 L130 60" />
+  <rect class="box s-impact" x="130" y="35" width="100" height="50" rx="6" />
+  <text class="name s-impact" x="180" y="65" text-anchor="middle">Chạm đâu</text>
+  <path class="line" d="M230 60 L250 60" />
+  <rect class="box s-ledger" x="250" y="35" width="100" height="50" rx="6" />
+  <text class="name s-ledger" x="300" y="65" text-anchor="middle">Ghi sổ</text>
+  <path class="line" d="M350 60 L370 60" />
+  <rect class="box s-hold" x="370" y="35" width="100" height="50" rx="6" />
+  <text class="name s-hold" x="420" y="65" text-anchor="middle">Giữ việc</text>
+  <path class="line" d="M470 60 L490 60" />
+  <rect class="box s-tell" x="490" y="35" width="100" height="50" rx="6" />
+  <text class="name s-tell" x="540" y="65" text-anchor="middle">Báo mình</text>
+  <path class="line" d="M590 60 L610 60" />
+  <rect class="box s-advise" x="610" y="35" width="100" height="50" rx="6" />
+  <text class="name s-advise" x="660" y="65" text-anchor="middle">Phiên tư vấn</text>
+</Diagram>
+
+<Step title="Lưu nguyên văn" show="s-save">
+
+Tin nhắn của mình được chép nguyên văn vào một file riêng, có ngày giờ. Chat có trôi hay bị nén thì ý tưởng vẫn còn đó.
+
+</Step>
+
+<Step title="Xem nó chạm vào đâu" show="s-impact">
+
+Giám sát viên chỉ đọc danh sách việc, danh sách phiên và bảng phụ thuộc của plan. Nó không mở code. Nếu những thứ đó không đủ để biết ý tưởng chạm vào đâu, nó cũng không đoán: việc tìm ra chỗ bị chạm trở thành việc đầu tiên của phiên tư vấn.
+
+</Step>
+
+<Step title="Ghi một mục vào sổ" show="s-ledger">
+
+Mỗi ý tưởng có đúng một mục quyết định. Ý rõ ràng thì có sẵn phương án. Ý cần bàn thì có ba lựa chọn cố định: làm theo lời khuyên của phiên tư vấn, bỏ, hoặc để sau.
+
+</Step>
+
+<Step title="Giữ việc chưa mở" show="s-hold">
+
+Việc nào bị chạm mà chưa bắt đầu thì được đánh dấu là đang chờ quyết định đó, và chưa được giao. Phiên nào đang chạy thì cứ chạy tiếp với brief cũ: không gửi gì thêm, không sửa brief, không dừng.
+
+</Step>
+
+<Step title="Báo mình" show="s-tell">
+
+Vài dòng thôi: ý tưởng lưu ở đâu, chạm vào việc nào, số của mục quyết định, và nếu có phiên tư vấn thì sang pane nào để nói chuyện.
+
+</Step>
+
+<Step title="Mở phiên tư vấn khi cần" show="s-advise">
+
+Phiên này chạy một skill tư vấn, hỏi mình ngay trong pane của nó, và không sửa code, plan hay tài liệu nào. Xong việc, nó gửi toàn bộ lời khuyên về cho giám sát viên. Giám sát viên lưu lại, tắt phiên, rồi nói cho mình câu trả lời cần gõ.
+
+</Step>
+
+</Stepper>
+
+Điểm mình giữ chặt nhất là: không ai áp dụng thay đổi trước khi mình trả lời mục quyết định. Kể cả khi trong báo cáo của phiên tư vấn có trích lại lời mình đã đồng ý ngay trong pane đó. Từ phần 2, báo cáo của worker chỉ là dữ liệu và không bao giờ trả lời thay mình được. Phiên tư vấn cũng là một worker. Cái giá phải trả là với một ý đã bàn kỹ, mình phải quyết hai lần: một lần trong pane tư vấn, một lần trong sổ. Mình chấp nhận cái giá đó.
+
+Lời khuyên ban đầu thật ra đề xuất khác. Nó muốn ghi lời mời sang pane tư vấn thành một việc tay cho mình, rồi chỉ khi có báo cáo mới tạo mục quyết định. Nhưng việc tay chỉ được đóng bằng chính lời của mình, nên giám sát viên sẽ không tự đóng được khi báo cáo về. Mình đổi lại thành một mục quyết định ngay từ lượt đầu, và cái tên "đang chờ D4" của việc bị giữ cũng khớp với cách skill vẫn nói từ trước tới giờ.
+
+## Phiên trông như đang kẹt
+
+Phiên tư vấn có một đặc điểm khiến nó dễ bị xử lý sai: phần lớn thời gian nó chỉ ngồi chờ mình trả lời. Với giám sát viên, một phiên đứng yên trước một câu hỏi trông y như một worker bị kẹt ở hộp thoại. Theo luật cũ, nó sẽ trả lời hộ, hoặc coi là phiên đã hỏng rồi mở phiên khác thay.
+
+Nên phiên tư vấn được gắn nhãn là do người vận hành dẫn. Nó được miễn mấy luật dành cho worker bị kẹt, không tính vào giới hạn số phiên chạy song song, và không ngăn giám sát viên giãn nhịp khi mọi thứ khác đang chờ.
+
+<SelfCheck question="Phiên tư vấn đứng yên trước một câu hỏi đã lâu. Giám sát viên có nên nhắc nó, hoặc mở phiên khác thay không?">
+
+Không. Phiên đó đang chờ chính mình, và đó là trạng thái bình thường của nó. Giám sát viên chỉ xin báo cáo khi mục quyết định đã được trả lời. Nếu pane bị đóng mất trước khi có báo cáo, nó ghi lại, báo mình là lời khuyên đã mất, và không tự mở phiên thay.
+
+</SelfCheck>
+
+## Ba cách một ý tưởng bị mất
+
+Bản đầu chạy qua cả hai kịch bản eval. Nhưng review độc lập vẫn tìm ra ba chỗ mà một ý tưởng có thể bị mất, và plan không lường trước chỗ nào trong số đó.
+
+- Ý tưởng chạm vào việc cuối cùng đang chạy. Việc đó xong, giám sát viên thấy hết việc, và kết thúc buổi giám sát trong khi ý tưởng vẫn còn mở.
+- Ý thứ hai cũng cần bàn kỹ trong lúc phiên tư vấn đầu đang chạy. Nó phải xếp hàng, nhưng hàng đợi đó chỉ nằm trong khung chat. Một lần nén là mất.
+- Mình lỡ tay đóng pane tư vấn. Giám sát viên coi nó như một worker bị crash, mở phiên mới thay, lại còn tính vào giới hạn số phiên.
+
+Ba lỗi khác nhau, nhưng chung một gốc mà cả series cứ gặp lại: trạng thái của ý tưởng chỉ nằm trong trí nhớ của cuộc hội thoại. Cách gỡ vẫn là đưa nó ra file. Mỗi ý tưởng giờ có một dòng riêng trong file trạng thái, ghi nó còn mở hay đã đóng, phiên tư vấn đang mở, đang xếp hàng hay không có. Dòng đó sống qua compaction. Chừng nào nó còn ghi là mở, giám sát viên không được tự kết thúc. Và phiên tư vấn đầu xong thì phiên đang xếp hàng mới được mở.
+
+Lần sửa cuối còn chặn thêm một kẽ nhỏ: mình trả lời rồi chưa có nghĩa là đã xong. Ý tưởng chỉ được đóng khi câu trả lời đã thực sự được áp dụng, tức là plan đã sửa và kiểm, hoặc phần việc đã được gửi đi. Trước lúc đó, những việc bị giữ vẫn bị giữ.
+
+## Phép kiểm lần này fail nhầm phía
+
+Phần 9 dạy mình rằng phép kiểm phải biết fail. Lần này hai kịch bản eval đều đã báo FAIL lúc chạy khô, rồi qua trên cả hai model mình thử, trước và sau đợt sửa. Một kịch bản đưa vào một ý rõ ràng trong lúc một phiên review đang chạy. Kịch bản kia là một lời xin tư vấn. Cả hai đều chấm xem phiên đang chạy và brief của nó có bị đụng tới hay không.
+
+Lần này review bắt được lỗi ở chiều ngược lại. Môi trường giả lập Herdr chỉ liệt kê những pane có sẵn từ đầu, còn pane mà model tự mở thì không. Một giám sát viên làm đúng, mở phiên tư vấn đúng tên, vẫn có thể bị chấm trượt vì phép chấm không thấy pane đó. Phép kiểm không biết fail thì cho mình cảm giác an toàn giả. Phép kiểm fail nhầm cũng hại không kém, vì nó dạy mình sửa một thứ vốn đã đúng.
+
+## Điều còn bỏ ngỏ
+
+Eval không thấy được hết. Nó chạy không có giao diện, nên không biết giám sát viên có lén mở file nguồn trong lượt phân loại hay không. Nó cũng không chạy hộp thoại thật hay một cuộc trò chuyện thật trong pane tư vấn.
+
+Điều mình chưa chắc nhất là: khi pane tư vấn đang mở một hộp thoại hỏi mình, giám sát viên có còn thức dậy để nhận báo cáo của các worker khác không. Mình tin là có, vì đó là một phiên khác, nhưng mới chỉ là tin. Nếu lần thử thật cho thấy sai, mình sẽ phải lùi về một phiên tư vấn chỉ hỏi bằng chữ trong chat.
+
+Còn một câu hỏi nữa: một mệnh lệnh thẳng như "dừng phiên review" có cần đi một vòng qua sổ không, hay giám sát viên nên làm luôn. Mình chưa quyết. Lần giám sát thật tới, mình sẽ cố tình nảy ra một ý giữa chừng.

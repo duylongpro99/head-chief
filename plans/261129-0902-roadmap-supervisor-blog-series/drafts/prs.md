@@ -11,6 +11,7 @@
 | 7 | `rs-07-hoc-luat-cho-phep-tu-hop-thoai` | https://github.com/duylongpro99/cris_blog/pull/22 | `agent/post/rs-07-hoc-luat-cho-phep-tu-hop-thoai` | Open, CI xanh | Có | Câu hỏi SelfCheck hiện dấu backtick thô (thuộc tính là chuỗi thường, không render Markdown); đổi sang ngoặc kép, đã `update_post` lên PR #22 và chép vào `rs-07.mdx` |
 | 8 | `rs-08-viec-tay-va-mat-khau-bi-in` | https://github.com/duylongpro99/cris_blog/pull/23 | `agent/post/rs-08-viec-tay-va-mat-khau-bi-in` | Open, CI xanh | Có | Không có |
 | 9 | `rs-09-kiem-dinh-skill` | https://github.com/duylongpro99/cris_blog/pull/24 | `agent/post/rs-09-kiem-dinh-skill` | Open, CI xanh | Có | Không có |
+| 10 | `rs-10-y-tuong-giua-chung` | https://github.com/duylongpro99/cris_blog/pull/28 | `agent/post/rs-10-y-tuong-giua-chung` | Open, CI xanh | Chưa | Không có |
 
 CI xanh: build, deploy, verify, notify đều pass (kiểm lại 2026-11-29 sau lần sửa cuối). Chưa PR nào trong số #17 → #24 được merge.
 
@@ -32,3 +33,4 @@ Merge đúng thứ tự này để trang series và liên kết bài trước/b�
 
 - 2026-11-29: lần mở đầu tiên bị từ chối vì series `roadmap-supervisor` chưa có trên `main` của cris_blog (PR #16 chưa merge). Sau khi PR #16 merge, phần 2 → 9 được mở thành PR #17 → #24, không có `issues` nào.
 - 2026-11-29 tối: viết lại cả 9 bài theo giọng kể chuyện ngôi "mình", bỏ commit id, số PR, giờ phút và số đo quá chi tiết. Phần 1 mở PR mới #25 từ main; phần 2 → 9 thêm commit vào PR #17 → #24. Body trên nhánh khớp draft cả 9 bài, CI xanh, privacy grep và secret-scan sạch.
+- 2026-11-30: thêm phần 10 (ý tưởng của người vận hành giữa chừng) ở PR #28, và PR #29 nâng series lên `total: 10` kèm phần 10 trong `upcoming`. Merge #29 trước hoặc cùng lượt với #28. Draft ở `rs-10.mdx`.

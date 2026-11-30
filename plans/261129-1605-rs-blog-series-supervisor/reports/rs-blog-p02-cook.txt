@@ -1,0 +1,11 @@
+rs-blog-p02-cook đã xong phase 2: PR cris_blog #16 tạo series roadmap-supervisor kèm phần 1, commit a3b2eb8 trên main (chưa push).
+- Commit main: a3b2eb8a07bc66265f54514af2e555a4df023808. git show --stat HEAD chỉ có drafts/series.md, drafts/rs-01.mdx, drafts/prs.md, phase-02-series-and-part-1.md, plan.md. .mcp.json vẫn untracked.
+- PR: https://github.com/duylongpro99/cris_blog/pull/16, nhánh agent/post/rs-01-vi-sao-can-giam-sat-vien. PR đang mở, chưa merge. CI: verify, build, deploy, notify đều SUCCESS, có comment link preview.
+- create_post gọi 2 lần. Lần 1 bị từ chối với 8 issues "newSeries.upcoming.N expected object, received string". Đổi upcoming thành {partNo 2..9, title}. Lần 2 thành công.
+- Tự soát: 1 Callout "Đọc nhanh", bảng 4 file và số dòng, Stepper 6 bước. Không Playground/SelfCheck. Description 159 và 183 ký tự.
+- Privacy grep: không in gì. secret-scan.sh: không hit.
+- get_post trên ref PR: khớp; diff qua gh api: BODY_MATCH.
+- Số liệu: b99b7da thêm 4 file / 417 dòng; SKILL.md 158 dòng / 11,569 byte; brief-template 124; monitoring-and-operator-gate 100; role-skill-map 35; tối đa 4 câu hỏi một lần; delaySeconds 3600.
+- Phase 2: status done, Todo tick, plan.md Phases Done.
+- Báo cáo: plans/reports/cook-261129-1635-rs-blog-series-part-1.md (không commit).
+Status: DONE

@@ -1,0 +1,22 @@
+rs-blog-p01-cook: phase 1 xong, source pack commit trên main tại b0fe822 (chưa push).
+- Pack: plans/261129-0902-roadmap-supervisor-blog-series/research/source-pack.md, 550 dòng. Phase 1 status done, Todo đã tick, plan.md phase 1 = Done.
+- Commit b0fe822 chỉ có 7 file: 5 file plan, source-pack.md, journal 2026-11-29-plan-for-the-roadmap-supervisor-blog-series.md. .mcp.json vẫn untracked.
+- Slug/tiêu đề:
+  1 rs-01-vi-sao-can-giam-sat-vien — Vì sao một người cần giám sát viên cho nhiều phiên
+  2 rs-02-so-quyet-dinh-cua-nguoi-van-hanh — Câu hỏi bị trôi: sổ quyết định và watcher không dùng model
+  3 rs-03-bon-loi-cua-watcher — Bốn lỗi của watcher và cách chặn từng lỗi
+  4 rs-04-thong-bao-bam-duoc — Thấy ⏳N mà không biết sổ ở đâu: thông báo bấm được
+  5 rs-05-so-dung-chung-va-ghi-cas — Sổ phình to và rải rác: lưu trữ, ghi CAS và thư mục chung
+  6 rs-06-cong-nghiem-thu-bang-script — Danh sách Gotchas không chặn được lỗi lặp: cổng nghiệm thu bằng script
+  7 rs-07-hoc-luat-cho-phep-tu-hop-thoai — Worker kẹt ở cùng một hộp thoại quyền: học luật allow từ log
+  8 rs-08-viec-tay-va-mat-khau-bi-in — Việc tay bị trôi và một mật khẩu bị in ra
+  9 rs-09-kiem-dinh-skill — Kiểm định skill: mỗi quy trình một chủ, mỗi phép kiểm phải biết fail
+- Số trong plan.md so với nguồn: 158 dòng, 7→11, 30→35→36 đều khớp; 16,741→~13,900 khớp, số chính xác là 13,935. Phần 7 ghi ngày 11-27 nhưng PR #17 (cũng thuộc phần 7) merge ngày 11-29.
+- Lệch ở nguồn khác: thân PR #16 ghi SKILL.md 16,989 byte, git đo được 16,728; thân PR #19 ghi supervisor-check 35/35, hôm nay chạy được 36/36. Các SHA nhánh của PR #19 (e6fd290…) không có trên main vì PR được squash; pack dẫn PR #19/02571ae.
+- Bảng ẩn danh thêm creels, general-cc-kit, Hermes, design-kit (có trong nguồn, plan chưa có).
+- Privacy grep: 6 kết quả, tất cả ở dòng 14–18 và 23, nằm trong bảng ẩn danh. secret-scan.sh: không có kết quả, exit 0. Không có secret nào bị in ra.
+- Test: 229/229 (42+87+9+36+55).
+- Báo cáo (untracked): plans/reports/cook-261129-1630-rs-blog-source-pack.md
+Status: DONE
+Summary: Source pack và bảng ẩn danh đã viết, commit trên main tại b0fe822; privacy grep và secret scan sạch, test 229/229.
+Concerns/Blockers: Bỏ qua bước journal tự động vì nằm ngoài phạm vi ghi của brief.

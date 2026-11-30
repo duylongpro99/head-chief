@@ -1,0 +1,5 @@
+Start
+Câu hỏi: Tối đa bao nhiêu session worker chạy song song?
+- A (đề xuất): 3 — plan này 4 phase nối tiếp nhau (p2 cần source pack của p1, p3 cần series của p2), nên thực tế chỉ chạy 1 lúc; 3 chỉ là trần
+- B: 1 — chặt nhất, kết quả như A với plan này
+Chặn: mọi session worker

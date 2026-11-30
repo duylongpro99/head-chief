@@ -1,0 +1,6 @@
+Start
+Câu hỏi: Thư mục plan blog-series và journal của nó đang untracked; supervisor chỉ chấp nhận phase khi có commit trên main. Cho phép commit chúng lên main, và bước sau khi xong là gì?
+- A (đề xuất): worker p01 commit plan + journal (không commit .mcp.json) cùng source pack lên main như một thay đổi docs; mỗi phase commit drafts/ và trạng thái phase lên main; post-merge: không có (không đụng code skill, không push) — bạn tự push khi muốn
+- B: như A, và sau khi xong supervisor chạy `git push origin main`
+- C: không commit gì vào repo; chỉ mở PR trên cris_blog — supervisor sẽ kiểm tra bằng file nháp + PR URL thay vì commit (bỏ cổng accept/confirm)
+Chặn: rs-blog-p01-cook
