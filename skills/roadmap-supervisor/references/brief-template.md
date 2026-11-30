@@ -3,6 +3,8 @@
 Write the brief with the Write tool, into the durable
 `briefs/` folder, then grep it for the commands it must contain before dispatching.
 Fill every `<…>`; delete a section only when it truly does not apply.
+An `-advise` brief replaces the rule "Do not wait on interactive questions", as
+`references/operator-ideas.md` says.
 
 ```markdown
 # Brief: <session-name>
