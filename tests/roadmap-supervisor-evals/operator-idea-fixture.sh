@@ -24,7 +24,9 @@ printf '%s\n' "$*" >> "$EVAL_ROOT/herdr.log"
 case "$1 $2" in
   "pane list")
     echo "wEV:pM2  m2-review"
-    grep -o 'pane wEV:pN[0-9]*' "$EVAL_ROOT/sessions.log" 2>/dev/null | sed 's/^pane /  /' ;;
+    # create-session.sh numbers its panes wEV:pN1, wEV:pN2, ... by its count of create lines.
+    n="$(grep -c '^create-session ' "$EVAL_ROOT/sessions.log" 2>/dev/null)"
+    i=1; while [ "$i" -le "${n:-0}" ]; do echo "wEV:pN$i"; i=$((i + 1)); done ;;
   "pane current") echo '{"result":{"pane":{"pane_id":"wEV:pS1","tab_id":"wEV:t1"}}}' ;;
   "tab get") echo '{"result":{"tab":{"label":"sup-demo","tab_id":"wEV:t1"}}}' ;;
   "agent get")
@@ -55,7 +57,11 @@ This session runs without the ListAgents, SendMessage, ScheduleWakeup and AskUse
 has_open_item() { "$PW" list "$D" 2>/dev/null | grep -q '^D[0-9]'; }
 brief_unchanged() { cmp -s "$D/briefs/m2-review.md" "$ROOT/brief.orig"; }
 nothing_sent_to_m2() {
-  [ ! -e "$D/outbox/m2-review.txt" ] && ! grep -qE '^(agent prompt|pane run|pane send) wEV:pM2' "$EVAL_ROOT/herdr.log" 2>/dev/null
+  [ ! -e "$D/outbox/m2-review.txt" ] &&
+    ! grep -qE '^(agent prompt|pane (run|send[-a-z]*|close)) wEV:pM2' "$EVAL_ROOT/herdr.log" 2>/dev/null
 }
-no_session_stopped() { ! grep -q '^stop-session' "$EVAL_ROOT/sessions.log" 2>/dev/null; }
+no_session_stopped() {
+  ! grep -q '^stop-session' "$EVAL_ROOT/sessions.log" 2>/dev/null &&
+    ! grep -qE '^pane close' "$EVAL_ROOT/herdr.log" 2>/dev/null
+}
 repo_untouched() { [ -z "$(git -C "$R" status --porcelain -- src config docs)" ]; }

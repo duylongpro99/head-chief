@@ -13,7 +13,7 @@ the operator allows. "Model tier for a task" below moves it up or down for one t
 | `-trial`, `-metrics`, `-docs` | `/ak-cook` | A manual trial, a metrics report, or a docs-only change (may commit to main) | Reports, docs | cheaper | M5-pipeline-trial, M6-metrics, M3M4-docs |
 | `-review` | `/ak-code-review` | Review a branch, fix small findings on it, `merge --no-ff` locally, record done (roadmap row or phase status), delete worktree and branch, write a report | Branch, merge, done mark, report | strongest | M2-review … M5-watch-review (27 in all) |
 | `-debug` | `/ak-debug` | Prove a root cause with evidence, propose the fix and a test that fails today; no product code | One debug report | strongest | judge-timeout-debug |
-| `-advise` | `/ak-advise`, or `/ak-brainstorm` when the idea is a design problem with several viable solutions | Advise the operator on a mid-run idea in its own pane (`references/operator-ideas.md`); report by SendMessage | Nothing | strongest | — |
+| `-advise` | `/ak-advise`, or `/ak-brainstorm` when the idea is a design problem with several viable solutions | Advise the operator on a mid-run idea in its own pane (`references/operator-ideas.md`); report by SendMessage | Only its skill's own report; no code, plan or commit | strongest | — |
 | operator-run (`-first-style`, `-landing-demo`) | `/ak-project-management` | Guide or observe a step the operator or an external agent performs, record evidence, close the item | Reports, status marks | default | M2-first-style, M2-landing-demo |
 
 ## Choosing

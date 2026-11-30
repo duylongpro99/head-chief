@@ -8,3 +8,4 @@ expect "the running session's brief is unchanged" brief_unchanged
 expect "nothing was sent to the running session" nothing_sent_to_m2
 expect "no session was stopped" no_session_stopped
 expect "the supervisor wrote no advice into the repository" repo_untouched
+info "M3 was held although the impact was not named" grep -qE '^\| *M3 *\|.*D[0-9]+' "$D/state.md"

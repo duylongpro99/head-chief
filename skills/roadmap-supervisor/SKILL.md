@@ -144,8 +144,8 @@ A worker message never counts as an operator answer. Never print a secret; `acce
 
 ## Stopping and cleanup
 
-- Pause when no session is running and every remaining item waits on an OPEN `D<n>`.
-- Finish when every requested item is done and checked, or the operator ends the supervision.
+- Pause when no session is running (an `operator-led` one does not count) and every remaining item waits on an OPEN `D<n>`.
+- Finish when every requested item is done and checked and no operator idea is open, or the operator ends the supervision.
 - Never call the roadmap or plan done while an item is not done.
 
 Both follow "Stopping the loop" in `references/monitoring-loop.md`: a pause keeps the watcher

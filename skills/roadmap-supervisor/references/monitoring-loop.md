@@ -64,8 +64,9 @@ every session that owes a report, at every fallback wake-up (one not caused by a
 SendMessage, a chat message or a watcher exit).
 
 An `operator-led` session (`references/operator-ideas.md`) owes no report while its `D<n>`
-is OPEN, so "Ended its turn without a report" does not apply to it. "Gone, or cannot
-continue" still does.
+is OPEN, so "Ended its turn without a report" does not apply to it. When it is gone, do
+only steps 1 to 3 of "Gone, or cannot continue" and follow step 5 of "The advise session"
+there: no `-2` session.
 
 `herdr agent get <pane>` reports one of `working`, `idle`, `done`, `blocked` or `unknown`.
 In the rules below, "not working" means `idle` or `done`: both mean the session has ended
@@ -254,7 +255,9 @@ answer does:
    nothing, stay paused.
 
 **Finish.** Every requested item (roadmap row or plan phase) is done and checked, or the
-operator ends the supervision. Do these steps in order:
+operator ends the supervision. While an `idea D<n>` line in Decisions still says `open`
+(`references/operator-ideas.md`), done items do not finish the supervision: pause as above
+until it is answered. Do these steps in order:
 
 1. Stop the loop.
 2. Run the permission step ("When to run it" in `references/permission-suggestions.md`). It
