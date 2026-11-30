@@ -103,6 +103,8 @@ Ask a session to "supervise the roadmap" (or run `/roadmap-supervisor`). It shap
 
 Every question it asks you also lands in a ledger file in one shared folder, `~/supervisor/<project>--<session>.md`, so you can answer all running supervisors from one place: write after `Answer:` and save, or type `D3: A` in the supervisor's chat. The supervisor reads only the newly answered items, moves each recorded answer into the project's `pending-decisions.archive.md`, and on stopping moves the ledger back to the project as `pending-decisions.final.md`. The folder needs per-repo access, which `install.sh --project` grants (see [Install options](#install-options)). The ledger commands (`init`, `add`, `answers`, `record`, `seen`, `list`, `close`) are in [`pending-decisions-format.md`](skills/roadmap-supervisor/references/pending-decisions-format.md).
 
+You can also raise an idea, a change or a request for advice in the supervisor's chat while it runs. It saves your message, tells you which items it touches, and adds a `D<n>` for it (an idea outside the supervised work goes to `follow-ups.md` instead, unless you ask to supervise it). Sessions already running carry on with their brief; only items not yet started wait. For an idea that needs discussion it opens a `<topic>-advise` session, and you talk to that session in its own pane; its advice comes back to the supervisor, which tells you the answer to type. Nothing changes until you answer the `D<n>`. A plain question about progress is answered directly. The steps are in [`operator-ideas.md`](skills/roadmap-supervisor/references/operator-ideas.md).
+
 ## Requirements
 
 | Requirement | Needed for | Notes |
