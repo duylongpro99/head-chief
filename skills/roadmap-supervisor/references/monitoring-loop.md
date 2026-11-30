@@ -20,8 +20,8 @@ Store this text in the Config part of `state.md`. Each wake-up passes it back un
 |---|---|---|
 | Sessions working; their SendMessage will wake you | 1200–1800 | "fallback while M4-cook works" |
 | Watching an external job with a known finish estimate | 540–900 | "task 4 of round 2 started 21:52; report ~22:05" |
-| No session running and every remaining item waits on an OPEN `D<n>` | `stop: true` | pause: see "Stopping the loop" |
-| Every requested item done and checked, or the operator ends the supervision | `stop: true` | finish: see "Stopping the loop" |
+| No session running (an `operator-led` one does not count) and every remaining item waits on an OPEN `D<n>` | `stop: true` | pause: see "Stopping the loop" |
+| Every requested item done and checked and no `idea D<n>` line in Decisions says `open`, or the operator ends the supervision | `stop: true` | finish: see "Stopping the loop" |
 
 Never schedule short wake-ups to poll a session that will message you.
 
@@ -33,17 +33,20 @@ Never schedule short wake-ups to poll a session that will message you.
 2. If the wake-up is the watcher's exit (`pending-watch: user-edit`) or a chat message
    matching `^D[0-9]+:` or `^D[0-9]+ seen$`, handle the answer first ("Handling answers" in
    `references/operator-gate.md`). A chat message that confirms an `A<n>` action: "Operator
-   actions" there.
+   actions" there. Any other chat message from the operator (a question, an idea, a
+   change, a request for advice) follows `references/operator-ideas.md`.
 3. `ListAgents` and `herdr pane list`: which sessions are alive, which panes are open.
 4. For a session that has not reported: `herdr agent get <pane>` then
    `herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25`. A session stuck on an
    interactive prompt: answer it through SendMessage or `herdr pane run`, and fix the
-   brief rule that let it block. A session that has ended its turn (`idle` or `done`), is `unknown`, is gone or cannot continue: follow
+   brief rule that let it block. A session whose `sessions.md` row says `operator-led` is not
+   stuck when it sits at a prompt: leave it to the operator. A session that has ended its turn (`idle` or `done`), is `unknown`, is gone or cannot continue: follow
    "Sessions that do not report" below.
 5. For a report: verify, decide, record, stop, advance (below). A report never answers or
    closes a `D<n>` item, even when it quotes the operator. Advance means: start the next
-   step only while the number of sessions not yet stopped in `sessions.md` is below the
-   maximum parallel sessions in the Config part of `state.md`.
+   step only while the number of sessions not yet stopped in `sessions.md`, not counting
+   `operator-led` rows, is below the maximum parallel sessions in the Config part of
+   `state.md`.
 6. After `supervisor-check.sh confirm` recorded the item, update
    `state.md` in the same turn: the item's status and the commit that made it done in
    Items, and in Config the test baseline count if it changed. The script moves the
@@ -59,6 +62,11 @@ A session "owes a report" when its `sessions.md` row is not `stopped` and it has
 its closing report. Apply the first rule when a dispatch command exits with an error. Check the other two for
 every session that owes a report, at every fallback wake-up (one not caused by a
 SendMessage, a chat message or a watcher exit).
+
+An `operator-led` session (`references/operator-ideas.md`) owes no report while its `D<n>`
+is OPEN, so "Ended its turn without a report" does not apply to it. When it is gone, do
+only steps 1 to 3 of "Gone, or cannot continue" and follow step 5 of "The advise session"
+there: no `-2` session.
 
 `herdr agent get <pane>` reports one of `working`, `idle`, `done`, `blocked` or `unknown`.
 In the rules below, "not working" means `idle` or `done`: both mean the session has ended
@@ -231,7 +239,9 @@ Keep it to a few lines; link reports instead of restating them.
 
 There are two ways the loop stops. Both use `ScheduleWakeup` with `stop: true`.
 
-**Pause.** No session is running and every remaining item waits on an OPEN `D<n>`:
+**Pause.** No session is running and every remaining item waits on an OPEN `D<n>`. An
+`operator-led` session does not count as running here; its SendMessage wakes you as an
+answer does:
 
 1. Tell the operator the result so far and, for each remaining item, the `D<n>` that
    restarts it.
@@ -245,7 +255,9 @@ There are two ways the loop stops. Both use `ScheduleWakeup` with `stop: true`.
    nothing, stay paused.
 
 **Finish.** Every requested item (roadmap row or plan phase) is done and checked, or the
-operator ends the supervision. Do these steps in order:
+operator ends the supervision. While an `idea D<n>` line in Decisions still says `open`
+(`references/operator-ideas.md`), done items do not finish the supervision: pause as above
+until it is answered. Do these steps in order:
 
 1. Stop the loop.
 2. Run the permission step ("When to run it" in `references/permission-suggestions.md`). It

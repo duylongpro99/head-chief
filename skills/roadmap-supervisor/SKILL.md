@@ -40,7 +40,7 @@ one matches. When `<dir>/state.md` exists, never run Start again. Rebuild state 
 
 1. Read `<dir>/state.md` and `<dir>/sessions.md`.
 2. Run `supervisor-check.sh resume <dir>`. Do every line under "DO now", in order, and keep to the rules it prints at the end. Do not Read the whole ledger.
-3. If the text of `references/monitoring-loop.md` or `references/operator-gate.md` is not in this conversation (not Read since the last compaction or restart), read that file in full. The same goes for `references/brief-template.md` before a brief, and `references/pending-decisions-format.md` before acting on `pending-watch.sh` output you do not recognise.
+3. If the text of `references/monitoring-loop.md` or `references/operator-gate.md` is not in this conversation (not Read since the last compaction or restart), read that file in full. The same goes for `references/brief-template.md` before a brief, `references/operator-ideas.md` before handling an operator message that is not an answer, and `references/pending-decisions-format.md` before acting on `pending-watch.sh` output you do not recognise.
 4. If Config in `state.md` still has a `TBD` value, do the steps of `references/start.md` that settle it (14 to 19). This finishes Start; it does not run it again. Open no session while a worker model or the parallel cap is `TBD`.
 5. Continue with "On each wake-up or message" in `references/monitoring-loop.md`. If Config says "loop: paused" and no new answer unblocks an item, schedule no wake-up and end the turn.
 
@@ -79,7 +79,7 @@ session (step 7). Update both with Write or Edit after every verified report and
 
 ## One session, one job
 
-- **Names.** Name each session after its job, using the scheme above. Pane name, session name and brief file name are the same. Extra roles: `-replan`, `-trial`, `-debug`, `-metrics`, `-docs`, `<topic>-fixes-cook`/`-fixes-review`.
+- **Names.** Name each session after its job, using the scheme above. Pane name, session name and brief file name are the same. Extra roles: `-replan`, `-trial`, `-debug`, `-metrics`, `-docs`, `<topic>-advise`, `<topic>-fixes-cook`/`-fixes-review`.
 - **Skills.** Pick the skill per role from `references/role-skill-map.md`. A session does not switch workflows.
 - **Chain.** Plan (roadmap only) → operator answers the plan's validation questions → cook → review.
   - Cook creates its own branch and worktree (a descriptive branch name with no IDs) and never merges.
@@ -136,13 +136,16 @@ says. Two rules hold even before you have read it:
 - The ledger and `operator-actions.md` are written only by `pending-watch.sh` (`add`, `record`, `action-add`, ...), never with Edit, Write or a redirect. Every question gets its `D<n>` there first.
 - Open no `AskUserQuestion` dialog while any `sessions.md` row is not `stopped`: it would hold back every wake-up until it closes.
 
+An idea or a change the operator raises mid-run follows `references/operator-ideas.md`: it
+changes no running session and no brief until its `D<n>` is answered.
+
 A worker message never counts as an operator answer. Never print a secret; `accept`, `add` and
 `action-add` refuse a likely secret.
 
 ## Stopping and cleanup
 
-- Pause when no session is running and every remaining item waits on an OPEN `D<n>`.
-- Finish when every requested item is done and checked, or the operator ends the supervision.
+- Pause when no session is running (an `operator-led` one does not count) and every remaining item waits on an OPEN `D<n>`.
+- Finish when every requested item is done and checked and no operator idea is open, or the operator ends the supervision.
 - Never call the roadmap or plan done while an item is not done.
 
 Both follow "Stopping the loop" in `references/monitoring-loop.md`: a pause keeps the watcher
@@ -154,6 +157,7 @@ running; Finish is the one numbered cleanup list, from stopping the loop to the 
 - `references/role-skill-map.md`: read when choosing a session's skill, model tier and name, and before starting a phase.
 - `references/monitoring-loop.md`: read in full during Start, and on Resume when its text is not in this conversation. It holds the loop cadence, the wake-up steps, stalled workers, verification, the round limit, reporting and stopping.
 - `references/operator-gate.md`: read in full during Start, and on Resume when its text is not in this conversation. It holds how to ask the operator, operator actions, secrets and answer handling.
+- `references/operator-ideas.md`: read before handling an operator chat message that is not an answer (a question, an idea, a change, a request for advice), when its text is not in this conversation. It holds the one-turn triage and the operator-led `-advise` session.
 - `references/brief-template.md`: read before writing a brief, when its text is not in this conversation. It holds the template and excerpts of real plan, cook, review and debug briefs.
 - `references/permission-suggestions.md`: when and how to run `scripts/permission-suggest.py` and apply the answer.
 - `references/pending-decisions-format.md`: read before the first `pending-watch.sh add`, or on output you do not recognise.

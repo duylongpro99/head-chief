@@ -13,6 +13,7 @@ the operator allows. "Model tier for a task" below moves it up or down for one t
 | `-trial`, `-metrics`, `-docs` | `/ak-cook` | A manual trial, a metrics report, or a docs-only change (may commit to main) | Reports, docs | cheaper | M5-pipeline-trial, M6-metrics, M3M4-docs |
 | `-review` | `/ak-code-review` | Review a branch, fix small findings on it, `merge --no-ff` locally, record done (roadmap row or phase status), delete worktree and branch, write a report | Branch, merge, done mark, report | strongest | M2-review … M5-watch-review (27 in all) |
 | `-debug` | `/ak-debug` | Prove a root cause with evidence, propose the fix and a test that fails today; no product code | One debug report | strongest | judge-timeout-debug |
+| `-advise` | `/ak-advise`, or `/ak-brainstorm` when the idea is a design problem with several viable solutions | Advise the operator on a mid-run idea in its own pane (`references/operator-ideas.md`); report by SendMessage | Only its skill's own report; no code, plan or commit | strongest | — |
 | operator-run (`-first-style`, `-landing-demo`) | `/ak-project-management` | Guide or observe a step the operator or an external agent performs, record evidence, close the item | Reports, status marks | default | M2-first-style, M2-landing-demo |
 
 ## Choosing
@@ -46,7 +47,7 @@ Choose the tier when you write the brief, in this order:
    - the change is mechanical: docs, a rename, a config value, a move, generated output;
    - the plan or brief gives the exact steps and the files;
    - an existing test or command shows a wrong result.
-4. `-plan`, `-replan` and `-debug` stay on the strongest tier. A `-review` session uses
+4. `-plan`, `-replan`, `-debug` and `-advise` stay on the strongest tier. A `-review` session uses
    the tier of the cook session it reviews, or a higher one, never a lower one.
 5. If you cannot tell, keep the base tier. If rules 2 and 3 both seem to apply, rule 2 wins.
 
@@ -66,6 +67,7 @@ plan is the likely problem, not the model.
 | Plan phase | `<plan-slug>-p<NN>-<role>` | `billing-p02-cook` |
 | Group of phases | `<plan-slug>-p<NN>-<NN>-<role>` | `billing-p02-04-cook` |
 | Cross-cutting fix | `<topic>-<role>` | `verify-fixes-cook`, `cleanup-review` |
+| Operator idea | `<topic>-advise` | `adaptive-retry-advise` |
 | Second round | add `-2` | `M2-review-2` |
 
 Use the same string for `--p-name`, `--s-name` and the brief file name, so a pane, a

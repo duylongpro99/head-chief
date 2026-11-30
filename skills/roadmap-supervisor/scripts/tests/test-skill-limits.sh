@@ -35,6 +35,10 @@ printf '%s\n' "$finish" | grep -q 'permission-suggestions\.md'; check "the Finis
 ! awk '/^## / { on = ($0 ~ /^## Stopping and cleanup/) } on' "$SKILL/SKILL.md" | grep -q 'pending-watch.sh close'
 check "SKILL.md has no numbered Finish list of its own" $? "\"Stopping and cleanup\" names pending-watch.sh close; keep the steps in references/monitoring-loop.md"
 
+# An operator message that is not an answer has its own reference; the wake-up list must send it there.
+step2="$(awk '/^## On each wake-up or message/ { on = 1; next } on && /^## / { exit } on && /^2\. / { s = 1 } on && s && /^3\. / { exit } on && s' "$SKILL/references/monitoring-loop.md")"
+printf '%s\n' "$step2" | grep -q 'operator-ideas\.md'; check "the wake-up steps send an operator idea to its reference" $? "step 2 of \"On each wake-up or message\" in references/monitoring-loop.md does not name operator-ideas.md"
+
 # The lessons register lives in the repository, not in an installed copy of the skill.
 LESSONS="$SKILL/../../docs/roadmap-supervisor-lessons.md"
 if [ -f "$LESSONS" ]; then
