@@ -33,7 +33,8 @@ Work
 Checks
 - Full suite: `<heavy-run.sh path from Config> -c '<test command with its env prefix>'`.
   <Runtime versions.> Run the full suite and every other heavy command (<list from Config,
-  "Heavy commands">) only this way: it waits while another session's heavy run is going. A
+  "Heavy commands">) only this way, started with `run_in_background`: it waits while another session's heavy
+  run is going, for up to 30 minutes, which is longer than one command may run. A
   single test file runs without it. If it gives up waiting or cannot take the lock
   (exit 75 or 73), report it; do not run the command bare.
 - <Project-specific check, e.g. grep for IDs in new files and commit messages.>

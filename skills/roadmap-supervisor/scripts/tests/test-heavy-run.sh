@@ -91,6 +91,28 @@ chmod 755 "$ROOT/readonly/ro"
 if [ "$rc1" -eq 73 ] && [ "$rc2" -eq 73 ] && [ ! -e "$LOG" ] && printf '%s' "$out" | grep -q "heavy-run: cannot create the lock"; then ok "$name"
 else fail "$name" "rc1=$rc1 out=$out rc2=$rc2 out2=$out2"; fi
 
+name="a lock whose recorded PID now belongs to another process is taken over"
+total=$((total + 1)); new_lock reused
+mkdir -p "$HEAVY_RUN_LOCK"; printf 'pid=%s\npidstart=Thu Jan  1 00:00:00 1970\nsince=2026-01-01 00:00:00\ncwd=/somewhere\ncmd=pnpm test\n' "$$" > "$HEAVY_RUN_LOCK/owner"
+out="$("$HR" --timeout 5 -- echo ran 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "ran" ]; then ok "$name"
+else fail "$name" "rc=$rc out=$out"; fi
+
+name="a lock folder that never got an owner file is taken over, also past a stale takeover folder"
+total=$((total + 1)); new_lock orphan
+mkdir -p "$HEAVY_RUN_LOCK" "$HEAVY_RUN_LOCK.takeover"; touch -t 202601010000 "$HEAVY_RUN_LOCK.takeover"
+out="$("$HR" --timeout 30 -- echo ran 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "ran" ] && [ ! -e "$HEAVY_RUN_LOCK.takeover" ]; then ok "$name"
+else fail "$name" "rc=$rc out=$out"; fi
+
+name="a process that outlived its heavy run does not skip another holder's lock"
+total=$((total + 1)); new_lock outlived
+hold_lock "$$"
+out="$(HEAVY_RUN_HELD="$HEAVY_RUN_LOCK:99999999" "$HR" --timeout 2 -c "echo ran >> '$LOG'" 2>&1)"; rc=$?
+out2="$("$HR" --timeout '' -- echo ran 2>&1)"; rc2=$?
+if [ "$rc" -eq 75 ] && [ ! -e "$LOG" ] && printf '%s' "$out" | grep -qF "still holds the lock $HEAVY_RUN_LOCK." && [ "$rc2" -eq 2 ]; then ok "$name"
+else fail "$name" "rc=$rc out=$out rc2=$rc2 out2=$out2"; fi
+
 name="a heavy-run inside a heavy-run runs at once instead of waiting for itself"
 total=$((total + 1)); new_lock nested
 out="$("$HR" --timeout 3 -c "'$HR' --timeout 3 -- echo inner" 2>&1)"; rc=$?

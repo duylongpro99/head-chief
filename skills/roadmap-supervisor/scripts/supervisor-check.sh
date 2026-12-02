@@ -39,7 +39,8 @@
 #   - the main checkout has no modified or untracked path beyond the baseline, <dir> and the
 #     --allow-dirty paths (report paths, the write scope of a session still running on main);
 #   - the test command from setup exits 0 (skipped with --no-tests, or when none was set).
-#     It runs through heavy-run.sh, so it waits while a session's heavy run holds the lock;
+#     It runs through heavy-run.sh, so it waits while a session's heavy run holds the lock,
+#     for at most 5 minutes; then it fails with "heavy-run lock not free": run accept again;
 #   - every `path:line` cited in --report exists on main. Those lines are printed as
 #     EVIDENCE for you to compare with the report's claim;
 #   - secret-scan.sh finds no likely secret in --report or in the lines this session's
@@ -69,6 +70,8 @@ HR="$HERE/heavy-run.sh"
 # package at a time reaches about 5 times the cores on a 10-core machine; two runs at once reached 7.6.
 HIGH_LOAD_PER_CORE=6
 LOW_MEMFREE_PCT=10
+# How long accept waits for the heavy-run lock before it fails: it must fit in one tool call.
+LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
@@ -428,7 +431,7 @@ cmd_accept() {
     # One heavy command at a time on the machine: wait for a session's run instead of overlapping it.
     out="$("$HR" --holder 2>/dev/null)"
     [ -z "$out" ] || echo "wait  tests: another heavy run holds the lock, $out"
-    out="$(cd "$REPO" && "$HR" -c "$TESTCMD" 2>&1)"; rc=$?
+    out="$(cd "$REPO" && "$HR" --timeout "$LOCK_WAIT_SECONDS" -c "$TESTCMD" 2>&1)"; rc=$?
     printf '%s\n' "$out" | tail -n 15 | sed 's/^/      | /'
     if [ "$rc" -eq 0 ]; then good "test command exited 0 (compare the count above with the baseline in state.md)"; tests="tests"
     elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && printf '%s\n' "$out" | grep -q '^heavy-run: '; then

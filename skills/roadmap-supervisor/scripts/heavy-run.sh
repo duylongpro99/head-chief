@@ -11,7 +11,9 @@
 # environment prefix, a pipe or `&&`.
 #
 # The lock is a folder: ${HEAVY_RUN_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/roadmap-supervisor/heavy-run.lock}.
-# Its file `owner` names the holder: PID, start time, working directory and command.
+# Its file `owner` names the holder: PID, start time, working directory and command, and
+# when each process started, so a PID that was reused after a crash or a reboot is not
+# mistaken for the holder.
 # - Lock free: take it, run the command, release it, exit with the command's exit code.
 # - Lock held by a live process: print who holds it to stderr (once, then once a minute) and
 #   try again every ${HEAVY_RUN_POLL_SECONDS:-5} seconds.
@@ -26,6 +28,9 @@
 # exits 129, 130 or 143. A wrapper killed with KILL leaves its command running; the lock then
 # stays held until that command ends.
 # --holder prints the current holder as one line, or nothing when the lock is free.
+# Limit: a process that stalls for longer than a few seconds exactly between creating the lock
+# folder and writing `owner`, or for over a minute inside a takeover, can lose the lock to a
+# waiter. That needs a machine that is already thrashing.
 set -uo pipefail
 
 usage() { awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; }
@@ -49,7 +54,8 @@ while [ "$#" -gt 0 ]; do
     *) echo "heavy-run: unknown argument $1 (put the command after -- or pass it with -c)" >&2; exit 2 ;;
   esac
 done
-case "$TIMEOUT$POLL" in *[!0-9]*|"") echo "heavy-run: --timeout and HEAVY_RUN_POLL_SECONDS must be whole seconds" >&2; exit 2 ;; esac
+case "$TIMEOUT" in *[!0-9]*|"") POLL="" ;; esac
+case "$POLL" in *[!0-9]*|"") echo "heavy-run: --timeout and HEAVY_RUN_POLL_SECONDS must be whole seconds" >&2; exit 2 ;; esac
 [ "$POLL" -ge 1 ] || POLL=1
 if [ "$mode" = line ]; then
   [ -n "$line" ] && [ "$#" -eq 0 ] || { usage >&2; exit 2; }
@@ -61,19 +67,27 @@ shown="$(printf '%s' "$shown" | tr '\n' ' ')"
 run() { # run the command in the background so a signal is handled while it runs
   "$@" <&0 &
   child=$!
-  echo "child=$child" >> "$LOCK/owner"
+  printf 'child=%s\nchildstart=%s\n' "$child" "$(started "$child")" >> "$LOCK/owner"
   wait "$child"; rc=$?
   child=""
   return "$rc"
 }
 
-# Already inside the lock (a wrapped command that wraps its own test run): do not wait for ourselves.
-if [ "${HEAVY_RUN_HELD:-}" = "$LOCK" ] && [ -d "$LOCK" ]; then
+# Already inside the lock (a wrapped command that wraps its own test run): do not wait for
+# ourselves. Only while the wrapper that started us still holds it; a process that outlived
+# its heavy run takes its turn like anyone else.
+if [ -n "${HEAVY_RUN_HELD:-}" ] && [ "$HEAVY_RUN_HELD" = "$LOCK:$(field pid)" ]; then
   exec "$@"
 fi
 
 held=0; child=""
-alive() { kill -0 "$1" 2>/dev/null || ps -p "$1" > /dev/null 2>&1; }
+started() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
+# alive <pid> <start time recorded in owner>: the process exists and is the one recorded.
+alive() {
+  local now
+  now="$(started "$1")"
+  [ -n "$now" ] && { [ -z "$2" ] || [ "$now" = "$2" ]; }
+}
 # kill_tree <pid>: TERM the process and everything it started (a `-c` line with `&&`, a test
 # runner's workers), so nothing heavy keeps running after the lock is released.
 kill_tree() {
@@ -111,14 +125,14 @@ take_over() {
 holder_alive() {
   local p c
   p="$(field pid)"; c="$(field child)"
-  { [ -n "$p" ] && alive "$p"; } || { [ -n "$c" ] && alive "$c"; }
+  { [ -n "$p" ] && alive "$p" "$(field pidstart)"; } || { [ -n "$c" ] && alive "$c" "$(field childstart)"; }
 }
 
 mkdir -p "$(dirname "$LOCK")" 2>/dev/null || cannot
 waited=0; said=-60; orphan=0
 while :; do
   if mkdir "$LOCK" 2>/dev/null; then
-    printf 'pid=%s\nsince=%s\ncwd=%s\ncmd=%s\n' "$$" "$(date '+%Y-%m-%d %H:%M:%S')" "$PWD" "$shown" > "$LOCK/owner" 2>/dev/null
+    printf 'pid=%s\npidstart=%s\nsince=%s\ncwd=%s\ncmd=%s\n' "$$" "$(started "$$")" "$(date '+%Y-%m-%d %H:%M:%S')" "$PWD" "$shown" > "$LOCK/owner" 2>/dev/null
     # Another waiter may have removed the folder before the owner file was written: try again.
     if [ "$(field pid)" = "$$" ]; then held=1; break; fi
     continue
@@ -130,7 +144,7 @@ while :; do
     if take_over "$pid"; then orphan=0; continue; fi
   fi
   if [ "$waited" -ge "$TIMEOUT" ]; then
-    echo "heavy-run: gave up after ${waited}s; PID ${pid:-?} still holds the lock. Report this; do not run the command without the lock." >&2
+    echo "heavy-run: gave up after ${waited}s; PID ${pid:-?} still holds the lock $LOCK. Report this; do not run the command without the lock." >&2
     exit 75
   fi
   if [ -n "$pid" ] && [ $((waited - said)) -ge 60 ]; then
@@ -139,7 +153,7 @@ while :; do
   sleep "$POLL"; waited=$((waited + POLL))
 done
 
-export HEAVY_RUN_HELD="$LOCK"
+export HEAVY_RUN_HELD="$LOCK:$$"
 run "$@"; rc=$?
 release
 exit "$rc"

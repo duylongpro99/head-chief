@@ -251,7 +251,7 @@ sleep 3
 if kill -0 "$apid" 2>/dev/null && ! grep -q "RESULT" "$ROOT/accept-lock.out"; then waited=1; else waited=0; fi
 rm -rf "$HEAVY_RUN_LOCK"; wait "$apid"; RC=$?; OUT="$(cat "$ROOT/accept-lock.out")"
 mkdir -p "$HEAVY_RUN_LOCK"; printf 'pid=%s\nsince=2026-01-01 00:00:00\ncwd=/worktree\ncmd=pnpm test\n' "$$" > "$HEAVY_RUN_LOCK/owner"
-out2="$(HEAVY_RUN_TIMEOUT_SECONDS=1 "$CHECK" accept "$D" M2 "$SHA" --merge --scope src 2>&1)"; rc2=$?
+out2="$(SUPERVISOR_CHECK_LOCK_WAIT_SECONDS=1 "$CHECK" accept "$D" M2 "$SHA" --merge --scope src 2>&1)"; rc2=$?
 rm -rf "$HEAVY_RUN_LOCK"
 if [ "$waited" -eq 1 ] && [ "$RC" -eq 0 ] && has "RESULT: CHECKS PASS" && has "5/5 passed" \
   && has "wait  tests: another heavy run holds the lock, PID $$ (/worktree: pnpm test)" \

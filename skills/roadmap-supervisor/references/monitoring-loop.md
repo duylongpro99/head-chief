@@ -49,7 +49,8 @@ Never schedule short wake-ups to poll a session that will message you.
    `operator-led` rows, is below the maximum parallel sessions in the Config part of
    `state.md`, and `supervisor-check.sh resume <dir>` printed no `(HIGH)` load line in this
    turn (run it now if you have not in this turn). A step held back by a HIGH line stays
-   ready: start it on a later wake-up. When the load line was HIGH on two wake-ups in a row,
+   ready: add a Decisions line to `state.md` with the load line and the step it holds back,
+   and start it on a later wake-up. When the previous wake-up left such a line too,
    tell the operator in chat which sessions are running and what the load line says; stop
    no session for it.
 6. After `supervisor-check.sh confirm` recorded the item, update
@@ -149,6 +150,10 @@ An item becomes done only through `accept` followed by `confirm`. Save the repor
 ```bash
 supervisor-check.sh accept <dir> <item> <sha> --scope <path>... --report <dir>/reports/<session>.txt
 ```
+
+`accept` runs the test command through `heavy-run.sh` and waits up to 5 minutes for a
+session's heavy run to end. `FAIL  tests (heavy-run lock not free)` is not a failed report:
+nothing goes back to the session; run the same `accept` again on a later wake-up.
 
 `<sha>` is the commit the report cites. Add:
 
