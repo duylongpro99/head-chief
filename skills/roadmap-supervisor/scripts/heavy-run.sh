@@ -81,7 +81,9 @@ if [ -n "${HEAVY_RUN_HELD:-}" ] && [ "$HEAVY_RUN_HELD" = "$LOCK:$(field pid)" ];
 fi
 
 held=0; child=""
-started() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
+# The time zone and locale are fixed: a holder and a waiter with different settings must read
+# the same string for the same process.
+started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 # alive <pid> <start time recorded in owner>: the process exists and is the one recorded.
 alive() {
   local now

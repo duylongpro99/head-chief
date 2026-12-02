@@ -113,6 +113,15 @@ out2="$("$HR" --timeout '' -- echo ran 2>&1)"; rc2=$?
 if [ "$rc" -eq 75 ] && [ ! -e "$LOG" ] && printf '%s' "$out" | grep -qF "still holds the lock $HEAVY_RUN_LOCK." && [ "$rc2" -eq 2 ]; then ok "$name"
 else fail "$name" "rc=$rc out=$out rc2=$rc2 out2=$out2"; fi
 
+name="a waiter with another time zone and locale does not take over a live lock"
+total=$((total + 1)); new_lock tz
+TZ=Asia/Tokyo "$HR" -c "sleep 3; echo end >> '$LOG'" & hr=$!
+wait_for 10 grep -q '^child=' "$HEAVY_RUN_LOCK/owner"
+TZ=America/New_York LC_ALL=de_DE.UTF-8 "$HR" --timeout 30 -c "echo second >> '$LOG'" 2> /dev/null; rc=$?
+wait "$hr"
+if [ "$rc" -eq 0 ] && [ "$(tr '\n' ' ' < "$LOG")" = "end second " ]; then ok "$name"
+else fail "$name" "rc=$rc log=$(cat "$LOG" 2>&1)"; fi
+
 name="a heavy-run inside a heavy-run runs at once instead of waiting for itself"
 total=$((total + 1)); new_lock nested
 out="$("$HR" --timeout 3 -c "'$HR' --timeout 3 -- echo inner" 2>&1)"; rc=$?
