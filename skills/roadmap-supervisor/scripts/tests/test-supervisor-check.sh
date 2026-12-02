@@ -10,6 +10,10 @@ ROOT="$(mktemp -d "${TMPDIR:-/tmp}/supervisor-check-test.XXXXXX")"
 ROOT="$(cd "$ROOT" && pwd -P)"
 export SUPERVISOR_HOME="$ROOT/supervisor" PENDING_POLL_SECONDS=1
 export HERDR_STUB_PANES="$ROOT/panes"
+# accept takes the heavy-run lock: keep it inside the test folder. A calm machine by default.
+export HEAVY_RUN_LOCK="$ROOT/heavy-run.lock" HEAVY_RUN_POLL_SECONDS=1
+export SUPERVISOR_CHECK_LOADAVG=1.50 SUPERVISOR_CHECK_NCPU=8 SUPERVISOR_CHECK_MEMFREE_PCT=60
+HR="$(cd "$HERE/.." && pwd -P)/heavy-run.sh"
 
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/herdr" <<'STUB'
@@ -198,6 +202,31 @@ if has "no session dir" && has "write its Session directory into Config"; then
   else fail "resume asks for the session dir when Config has none, and only then" "with a session dir: $OUT"; fi
 else fail "resume asks for the session dir when Config has none, and only then" "without a session dir: $OUT"; fi
 
+total=$((total + 1)); name="resume prints the load line and no order at normal load"
+printf '# State\n## Config\n- session dir: /tmp/project\n- scripts: /skill/scripts/heavy-run.sh\nloop: running\n' > "$D/state.md"; run "$CHECK" resume "$D"
+if printf '%s\n' "$OUT" | grep -qxF "load: 1.50 on 8 cores, memory free 60%" && ! has "overloaded" && ! has "HIGH"; then
+  OUT="$(SUPERVISOR_CHECK_LOADAVG='' SUPERVISOR_CHECK_MEMFREE_PCT='' "$CHECK" resume "$D" 2>&1)"
+  if printf '%s\n' "$OUT" | grep -qxF "load: ? on 8 cores, memory free ?%" && ! has "overloaded"; then ok "$name"
+  else fail "$name" "unreadable values: $OUT"; fi
+else fail "$name" "$OUT"; fi
+
+total=$((total + 1)); name="resume forbids a new session when the load is high"
+OUT="$(SUPERVISOR_CHECK_LOADAVG=48.01 "$CHECK" resume "$D" 2>&1)"; out1="$OUT"
+OUT="$(SUPERVISOR_CHECK_MEMFREE_PCT=9 "$CHECK" resume "$D" 2>&1)"; out2="$OUT"
+OUT="$(SUPERVISOR_CHECK_LOADAVG=48.00 SUPERVISOR_CHECK_MEMFREE_PCT=10 "$CHECK" resume "$D" 2>&1)"
+if printf '%s\n' "$out1" | grep -qxF "load: 48.01 on 8 cores, memory free 60% (HIGH)" \
+  && printf '%s\n' "$out1" | grep -qE '^  [0-9]+\. The machine is overloaded: open no new session this turn\.' \
+  && printf '%s\n' "$out2" | grep -qxF "load: 1.50 on 8 cores, memory free 9% (HIGH)" && printf '%s' "$out2" | grep -q "open no new session this turn" \
+  && ! has "HIGH" && ! has "overloaded"; then ok "$name"
+else fail "$name" "$out1 /// $out2 /// $OUT"; fi
+
+total=$((total + 1)); name="resume asks for the heavy-run path when Config has none"
+run "$CHECK" resume "$D"; out1="$OUT"
+printf '# State\n## Config\n- session dir: /tmp/project\nloop: running\n## Decisions\n- run the suite through heavy-run.sh\n' > "$D/state.md"; run "$CHECK" resume "$D"
+if ! printf '%s' "$out1" | grep -q "no heavy-run.sh path" && has "state.md Config: no heavy-run.sh path" \
+  && has "preflight <project path> and write its heavy-run.sh path"; then ok "$name"
+else fail "$name" "with the path: $out1 /// without: $OUT"; fi
+
 total=$((total + 1))
 if grep -qF 'Câu hỏi: 100% of $HOME and `x`?' "$(cat "$D/ledger.path")"; then ok "add --file keeps %, \$ and backticks literal"
 else fail "add --file keeps %, \$ and backticks literal" "$(cat "$(cat "$D/ledger.path")")"; fi
@@ -213,6 +242,23 @@ else fail "resume on a folder without setup, state or ledger names each missing 
 total=$((total + 1)); run "$CHECK" accept "$D2" M1 abc --scope src
 if [ "$RC" -eq 2 ] && has "run:" ; then ok "accept without setup exits 2 and prints the setup command"
 else fail "accept without setup exits 2 and prints the setup command" "$OUT"; fi
+
+total=$((total + 1)); name="accept runs the tests through the heavy-run lock"
+new_repo lock; merge_branch m2 src/feature.py 'x = 1'
+mkdir -p "$HEAVY_RUN_LOCK"; printf 'pid=%s\nsince=2026-01-01 00:00:00\ncwd=/worktree\ncmd=pnpm test\n' "$$" > "$HEAVY_RUN_LOCK/owner"
+"$CHECK" accept "$D" M2 "$SHA" --merge --scope src > "$ROOT/accept-lock.out" 2>&1 & apid=$!
+sleep 3
+if kill -0 "$apid" 2>/dev/null && ! grep -q "RESULT" "$ROOT/accept-lock.out"; then waited=1; else waited=0; fi
+rm -rf "$HEAVY_RUN_LOCK"; wait "$apid"; RC=$?; OUT="$(cat "$ROOT/accept-lock.out")"
+mkdir -p "$HEAVY_RUN_LOCK"; printf 'pid=%s\nsince=2026-01-01 00:00:00\ncwd=/worktree\ncmd=pnpm test\n' "$$" > "$HEAVY_RUN_LOCK/owner"
+out2="$(HEAVY_RUN_TIMEOUT_SECONDS=1 "$CHECK" accept "$D" M2 "$SHA" --merge --scope src 2>&1)"; rc2=$?
+rm -rf "$HEAVY_RUN_LOCK"
+if [ "$waited" -eq 1 ] && [ "$RC" -eq 0 ] && has "RESULT: CHECKS PASS" && has "5/5 passed" \
+  && has "wait  tests: another heavy run holds the lock, PID $$ (/worktree: pnpm test)" \
+  && [ "$rc2" -eq 1 ] && printf '%s' "$out2" | grep -q "FAIL  tests (heavy-run lock not free)" \
+  && printf '%s' "$out2" | grep -q "heavy-run: gave up" && ! printf '%s' "$out2" | grep -q "5/5 passed" \
+  && [ ! -e "$HEAVY_RUN_LOCK" ]; then ok "$name"
+else fail "$name" "waited=$waited rc=$RC $OUT /// rc2=$rc2 $out2"; fi
 
 SCAN="$HERE/../secret-scan.sh"
 # Fixture secrets are assembled at run time, so no secret-shaped literal sits in this file.
@@ -293,6 +339,17 @@ total=$((total + 1)); OUT="$(cd "$ROOT" && HOME="$H1" HERDR_ENV=1 MANAGED_SESSIO
 if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF "Session directory: $P1  (run create-session.sh from here)"; then
   ok "preflight prints the absolute session directory for a relative project path"
 else fail "preflight prints the absolute session directory for a relative project path" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight prints the machine line and the heavy-run path"
+mline() { HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR='' SUPERVISOR_CHECK_NCPU="$1" SUPERVISOR_CHECK_MEM_GB="$2" "$CHECK" preflight "$P1" 2>&1 | grep '^Machine:'; }
+OUT="$(HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR='' SUPERVISOR_CHECK_NCPU=10 SUPERVISOR_CHECK_MEM_GB=16 "$CHECK" preflight "$P1" 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF "  heavy-run.sh=$HR" \
+  && printf '%s\n' "$OUT" | grep -qxF "Machine: 10 cores, 16 GB memory; recommended parallel cap: 2" \
+  && [ "$(mline 4 7)" = "Machine: 4 cores, 7 GB memory; recommended parallel cap: 1" ] \
+  && [ "$(mline 16 64)" = "Machine: 16 cores, 64 GB memory; recommended parallel cap: 3" ] \
+  && [ "$(mline 8 24)" = "Machine: 8 cores, 24 GB memory; recommended parallel cap: 3" ] \
+  && [ "$(mline '' 16)" = "Machine: unknown; recommended parallel cap: 2" ]; then ok "$name"
+else fail "$name" "rc=$RC $OUT"; fi
 
 total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV=1 "$CHECK" preflight "$ROOT/pf-missing" 2>&1)"; RC=$?
 if [ "$RC" -eq 1 ] && has "FAIL: no such project folder" && has "PREFLIGHT FAIL"; then

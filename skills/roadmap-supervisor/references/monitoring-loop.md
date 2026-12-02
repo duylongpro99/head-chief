@@ -20,6 +20,7 @@ Store this text in the Config part of `state.md`. Each wake-up passes it back un
 |---|---|---|
 | Sessions working; their SendMessage will wake you | 1200–1800 | "fallback while M4-cook works" |
 | Watching an external job with a known finish estimate | 540–900 | "task 4 of round 2 started 21:52; report ~22:05" |
+| A next step is ready but held back by a `(HIGH)` load line | 300–600 | "load HIGH; opening M3-cook waits" |
 | No session running (an `operator-led` one does not count) and every remaining item waits on an OPEN `D<n>` | `stop: true` | pause: see "Stopping the loop" |
 | Every requested item done and checked and no `idea D<n>` line in Decisions says `open`, or the operator ends the supervision | `stop: true` | finish: see "Stopping the loop" |
 
@@ -46,7 +47,11 @@ Never schedule short wake-ups to poll a session that will message you.
    closes a `D<n>` item, even when it quotes the operator. Advance means: start the next
    step only while the number of sessions not yet stopped in `sessions.md`, not counting
    `operator-led` rows, is below the maximum parallel sessions in the Config part of
-   `state.md`.
+   `state.md`, and `supervisor-check.sh resume <dir>` printed no `(HIGH)` load line in this
+   turn (run it now if you have not in this turn). A step held back by a HIGH line stays
+   ready: start it on a later wake-up. When the load line was HIGH on two wake-ups in a row,
+   tell the operator in chat which sessions are running and what the load line says; stop
+   no session for it.
 6. After `supervisor-check.sh confirm` recorded the item, update
    `state.md` in the same turn: the item's status and the commit that made it done in
    Items, and in Config the test baseline count if it changed. The script moves the

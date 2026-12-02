@@ -1,7 +1,8 @@
 # Brief template
 
 Write the brief with the Write tool, into the durable
-`briefs/` folder, then grep it for the commands it must contain before dispatching.
+`briefs/` folder, then grep it for the commands it must contain (among them `heavy-run.sh`
+for the full test suite) before dispatching.
 Fill every `<…>`; delete a section only when it truly does not apply.
 An `-advise` brief replaces the rule "Do not wait on interactive questions", as
 `references/operator-ideas.md` says.
@@ -21,6 +22,8 @@ Context
 - Operator decisions: "<verbatim answer>" (<date time>). <Scope of any delegation.>
 - Running in parallel: <session> on <branch/files>. Do not touch those files. <Merge
   order and who resolves the shared-file conflict.>
+- Other sessions share this machine, also ones you do not know about. Heavy commands take
+  turns: see Checks.
 
 Work
 1. <Step, with branch and worktree path when it changes code.>
@@ -28,7 +31,11 @@ Work
 3. <Explicitly out of scope: phases or items not to start.>
 
 Checks
-- <Exact test command, env vars, runtime versions.>
+- Full suite: `<heavy-run.sh path from Config> -c '<test command with its env prefix>'`.
+  <Runtime versions.> Run the full suite and every other heavy command (<list from Config,
+  "Heavy commands">) only this way: it waits while another session's heavy run is going. A
+  single test file runs without it. If it gives up waiting or cannot take the lock
+  (exit 75 or 73), report it; do not run the command bare.
 - <Project-specific check, e.g. grep for IDs in new files and commit messages.>
 - A flaky test: rerun it alone and report it; do not edit the test to pass.
 
@@ -39,7 +46,8 @@ Rules
 - <Merge rules for review: fix small findings on the branch; `git merge --no-ff`
   locally; mark the roadmap row or the phase status in plan.md done; remove the worktree
   and branch.>
-- No GitHub unless stated. Stop every process you start (<pgrep check>).
+- No GitHub unless stated. Stop every process you start (<pgrep check>). Start no second
+  heavy command while one of yours is running.
 - Never print a secret. Read a Keychain or env value only into a variable inside the command
   that uses it; never run `security ... -w`, `printenv`, `echo` or `cat` on a secret alone,
   and never `set -x`. Check that an item exists with its output sent to `/dev/null`. Pass a
