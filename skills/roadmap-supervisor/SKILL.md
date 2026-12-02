@@ -18,7 +18,7 @@ The quality bar has two parts:
 - Nothing it started is left running.
 
 In this file, `<dir>` is the supervisor folder, and `pending-watch.sh`, `supervisor-check.sh`,
-`create-session.sh` and `stop-session.sh` mean the absolute paths recorded in `<dir>/state.md`.
+`heavy-run.sh`, `create-session.sh` and `stop-session.sh` mean the absolute paths recorded in `<dir>/state.md`.
 
 ## Done when
 
@@ -85,7 +85,7 @@ session (step 7). Update both with Write or Edit after every verified report and
   - Cook creates its own branch and worktree (a descriptive branch name with no IDs) and never merges.
   - Review fixes small findings on the branch, merges `--no-ff` locally, records done (roadmap row or phase status), removes the worktree and branch, and writes a report.
   - A docs-only change may go straight to the main branch with no review session. Run it after the work it describes is merged; it marks its own item done, and you verify that mark.
-- **Parallel runs.** Never run more worker sessions at once than the parallel-session cap in `state.md`. Within the cap, run sessions in parallel only when their write scopes are disjoint. When two branches touch a shared file (lockfile, config, routing table), write the merge order into both briefs and make whoever merges second resolve the conflict.
+- **Parallel runs.** Never run more worker sessions at once than the parallel-session cap in `state.md`. Within the cap, run sessions in parallel only when their write scopes are disjoint. Disjoint write scopes do not mean spare CPU or memory: every brief runs the heavy commands in Config (the full test suite, a full build) through `heavy-run.sh`, so only one runs on the machine at a time, and you open no session in a turn where `resume` printed a `(HIGH)` load line. When two branches touch a shared file (lockfile, config, routing table), write the merge order into both briefs and make whoever merges second resolve the conflict.
 - **Operator decisions.** Add an operator question to the ledger as soon as you know it is needed, even before a plan or phase starts, so cook sessions are not blocked later. Whether you may also open a dialog is set by the operator gate below.
 - **Stopping sessions.** Keep a session open until you have verified its report, because a failed check goes back to it. Stop it with `stop-session.sh <pane-id>` once the report passes.
 
@@ -162,5 +162,6 @@ running; Finish is the one numbered cleanup list, from stopping the loop to the 
 - `references/permission-suggestions.md`: when and how to run `scripts/permission-suggest.py` and apply the answer.
 - `references/pending-decisions-format.md`: read before the first `pending-watch.sh add`, or on output you do not recognise.
 - `scripts/supervisor-check.sh`: `preflight`, `setup`, `resume`, `accept`, `confirm`, `accepted`; run it with no arguments for its usage.
+- `scripts/heavy-run.sh`: the machine-wide lock that makes heavy commands take turns; workers and `accept` run the full test suite through it. Run it with no arguments for its usage.
 - Changing this skill after a mistake: follow `docs/roadmap-supervisor-lessons.md` in the head-chief repository first.
 - `scripts/pending-watch.sh`: the no-model watcher, the only writer of the ledger and of `operator-actions.md`; run it with `--help`. `scripts/secret-scan.sh`: the secret check behind `accept`, `add` and `action-add`.

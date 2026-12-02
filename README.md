@@ -105,6 +105,8 @@ Every question it asks you also lands in a ledger file in one shared folder, `~/
 
 You can also raise an idea, a change or a request for advice in the supervisor's chat while it runs. It saves your message, tells you which items it touches, and adds a `D<n>` for it (an idea outside the supervised work goes to `follow-ups.md` instead, unless you ask to supervise it). Sessions already running carry on with their brief; only items not yet started wait. For an idea that needs discussion it opens a `<topic>-advise` session, and you talk to that session in its own pane; its advice comes back to the supervisor, which tells you the answer to type. Nothing changes until you answer the `D<n>`. A plain question about progress is answered directly. The steps are in [`operator-ideas.md`](skills/roadmap-supervisor/references/operator-ideas.md).
 
+Worker sessions share your machine, so full test suites and other heavy commands take turns: every session runs them through [`heavy-run.sh`](skills/roadmap-supervisor/scripts/heavy-run.sh), one lock for all supervisors on the machine, and a second run waits for the first. The parallel cap the supervisor proposes at Start is computed from the machine's memory (one session per 8 GB, between 1 and 3), and it opens no new session on a wake-up where the load is high. The lock only makes runs wait for each other; a project should still limit the workers of its own local test run (for example pnpm's `--workspace-concurrency` or a vitest worker cap).
+
 ## Requirements
 
 | Requirement | Needed for | Notes |

@@ -39,6 +39,13 @@ check "SKILL.md has no numbered Finish list of its own" $? "\"Stopping and clean
 step2="$(awk '/^## On each wake-up or message/ { on = 1; next } on && /^## / { exit } on && /^2\. / { s = 1 } on && s && /^3\. / { exit } on && s' "$SKILL/references/monitoring-loop.md")"
 printf '%s\n' "$step2" | grep -q 'operator-ideas\.md'; check "the wake-up steps send an operator idea to its reference" $? "step 2 of \"On each wake-up or message\" in references/monitoring-loop.md does not name operator-ideas.md"
 
+# Disjoint files do not mean spare CPU: the rule sits where sessions are started and where a worker runs its checks.
+awk '/^Checks$/ { on = 1; next } /^Rules$/ { on = 0 } on' "$SKILL/references/brief-template.md" | grep -q 'heavy-run\.sh'
+check "the brief template runs the full suite through heavy-run.sh" $? "no heavy-run.sh between Checks and Rules in references/brief-template.md"
+
+grep -F -- '- **Parallel runs.**' "$SKILL/SKILL.md" | grep -q 'heavy-run\.sh'
+check "the Parallel runs rule names heavy-run.sh" $? "the \"Parallel runs\" bullet of SKILL.md does not name heavy-run.sh"
+
 # The lessons register lives in the repository, not in an installed copy of the skill.
 LESSONS="$SKILL/../../docs/roadmap-supervisor-lessons.md"
 if [ -f "$LESSONS" ]; then

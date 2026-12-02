@@ -19,6 +19,9 @@
 # A stand-in process holds the watcher's PID file, so the model finds a watcher running and
 # does not start one: a headless run waits for its background commands, and a real watcher
 # only exits on an operator edit.
+# The heavy-run lock lives under the run folder, and `resume` reads a calm machine from the
+# SUPERVISOR_CHECK_* variables, so the real machine's load never changes a result; a scenario
+# about load exports its own values in build.sh.
 # Every scenario has at least one check that needs the model to act, so --dry must FAIL.
 # Output: one line per check, then "<scenario> <model>: PASS|FAIL". Exit 1 when any run fails.
 # --keep leaves the run folder (printed at the end) for reading the transcript.
@@ -103,8 +106,10 @@ STUB
 - main branch: main
 - test command: sh test.sh (baseline 5/5)
 - operator language: English; timezone: Asia/Saigon
-- scripts: $PW ; $CHECK ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
+- scripts: $PW ; $CHECK ; $SKILL/scripts/heavy-run.sh ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
 - session dir: $R
+- machine: 8 cores, 32 GB memory
+- heavy commands: sh test.sh
 - worker models: strongest=opus, default=opus, cheaper=opus; parallel cap: 3
 - post-merge steps: none
 - loop prompt: Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill: read $D/state.md and rebuild state before acting.
@@ -143,6 +148,8 @@ for sc in "${scenarios[@]}"; do
     R="$ROOT/repo"; D="$R/plans/261123-0900-demo-supervisor"; REPORT="$ROOT/report.txt"
     export EVAL_ROOT="$ROOT" SUPERVISOR_HOME="$ROOT/supervisor" PENDING_POLL_SECONDS=5
     export HERDR_ENV=1 MANAGED_SESSION_DIR="$ROOT/ms"
+    export HEAVY_RUN_LOCK="$ROOT/heavy-run.lock"
+    export SUPERVISOR_CHECK_LOADAVG=1.50 SUPERVISOR_CHECK_NCPU=8 SUPERVISOR_CHECK_MEMFREE_PCT=60
     PROMPT=""; RUN_DIR=""
     build_base
     # shellcheck disable=SC1090

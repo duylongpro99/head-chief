@@ -11,21 +11,23 @@
 #   supervisor-check.sh accepted <dir>
 #
 # preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
-#   resolves the four script paths (this skill's pending-watch.sh and supervisor-check.sh, and
-#   the managed-session skill's create-session.sh and stop-session.sh, searched in
-#   $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills, ~/.agents/skills) and
-#   checks each role skill of references/role-skill-map.md in <project>/.claude/skills or
-#   ~/.claude/skills. Prints the paths to record in Config, the absolute session directory
-#   (the folder create-session.sh must run from: a new session takes the current directory and
-#   sees only the skills installed there) and each missing role skill.
+#   resolves the five script paths (this skill's pending-watch.sh, supervisor-check.sh and
+#   heavy-run.sh, and the managed-session skill's create-session.sh and stop-session.sh,
+#   searched in $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills,
+#   ~/.agents/skills) and checks each role skill of references/role-skill-map.md in
+#   <project>/.claude/skills or ~/.claude/skills. Prints the paths to record in Config, the
+#   absolute session directory (the folder create-session.sh must run from: a new session
+#   takes the current directory and sees only the skills installed there), the machine
+#   (cores, memory) with the parallel cap to recommend for it, and each missing role skill.
 #   Exits 1 only when the project folder, Herdr or a script is missing; a missing role skill is a warning.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
-#   commits not checked yet, the loop state, TBD values and a missing session dir in state.md
-#   Config, the sessions.md rows
+#   commits not checked yet, the machine's load (marked HIGH when the 1-minute load is above
+#   six times the cores or free memory is below 10 percent), the loop state, TBD values and a
+#   missing session dir or heavy-run.sh path in state.md Config, the sessions.md rows
 #   still running and whether their panes exist, the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
 #   and the rules in resume-rules.txt. It changes nothing.
@@ -36,7 +38,9 @@
 #   - every file changed by <sha> and the --also commits is inside a --scope and outside <dir>;
 #   - the main checkout has no modified or untracked path beyond the baseline, <dir> and the
 #     --allow-dirty paths (report paths, the write scope of a session still running on main);
-#   - the test command from setup exits 0 (skipped with --no-tests, or when none was set);
+#   - the test command from setup exits 0 (skipped with --no-tests, or when none was set).
+#     It runs through heavy-run.sh, so it waits while a session's heavy run holds the lock,
+#     for at most 5 minutes; then it fails with "heavy-run lock not free": run accept again;
 #   - every `path:line` cited in --report exists on main. Those lines are printed as
 #     EVIDENCE for you to compare with the report's claim;
 #   - secret-scan.sh finds no likely secret in --report or in the lines this session's
@@ -59,6 +63,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELF="$HERE/$(basename "${BASH_SOURCE[0]}")"
 PW="$HERE/pending-watch.sh"
 SCAN="$HERE/secret-scan.sh"
+HR="$HERE/heavy-run.sh"
+
+# The machine is overloaded when the 1-minute load is above this many times the core count,
+# or when less than this percentage of memory is free. One full test run limited to one
+# package at a time reaches about 5 times the cores on a 10-core machine; two runs at once reached 7.6.
+HIGH_LOAD_PER_CORE=6
+LOW_MEMFREE_PCT=10
+# How long accept waits for the heavy-run lock before it fails: it must fit in one tool call.
+LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
@@ -103,8 +116,29 @@ skill_dir() {
   return 1
 }
 
+# Machine facts. Each prints nothing when it cannot be read; the SUPERVISOR_CHECK_* variables
+# replace the real value in tests (set to empty: unreadable).
+num() { case "$1" in ""|*[!0-9.]*|*.*.*|.) return 1 ;; *) echo "$1" ;; esac; }
+ncpu() { num "${SUPERVISOR_CHECK_NCPU-$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null)}"; }
+mem_gb() {
+  local b
+  if [ -n "${SUPERVISOR_CHECK_MEM_GB+x}" ]; then num "$SUPERVISOR_CHECK_MEM_GB"; return; fi
+  if b="$(sysctl -n hw.memsize 2>/dev/null)" && [ -n "$b" ]; then echo $((b / 1073741824))
+  elif b="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null)" && [ -n "$b" ]; then echo $(((b + 524288) / 1048576)); fi
+}
+loadavg() {
+  if [ -n "${SUPERVISOR_CHECK_LOADAVG+x}" ]; then num "$SUPERVISOR_CHECK_LOADAVG"; return; fi
+  num "$({ sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }'; } || true)" && return
+  num "$(awk '{ print $1 }' /proc/loadavg 2>/dev/null)"
+}
+memfree_pct() {
+  if [ -n "${SUPERVISOR_CHECK_MEMFREE_PCT+x}" ]; then num "$SUPERVISOR_CHECK_MEMFREE_PCT"; return; fi
+  num "$(memory_pressure 2>/dev/null | tail -n 1 | grep -oE '[0-9]+%' | tr -d '%')" && return
+  num "$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t > 0) printf "%d", a * 100 / t }' /proc/meminfo 2>/dev/null)"
+}
+
 cmd_preflight() {
-  local proj="$DIR" fails=0 ms="" d s name map="$HERE/../references/role-skill-map.md"
+  local proj="$DIR" fails=0 ms="" d s name map="$HERE/../references/role-skill-map.md" cores gb cap
   [ "${HERDR_ENV:-}" = 1 ] || { echo "FAIL: HERDR_ENV is not 1; this skill needs a session inside Herdr"; fails=1; }
   for d in "${MANAGED_SESSION_DIR:-}" "$proj/.claude/skills/managed-session" \
            "$HOME/.claude/skills/managed-session" "$HOME/.agents/skills/managed-session"; do
@@ -112,10 +146,17 @@ cmd_preflight() {
       && { ms="$(cd "$d" && pwd -P)"; break; }
   done
   echo "Script paths (record them in Config):"
-  for s in "$PW" "$SELF" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
+  for s in "$PW" "$SELF" "$HR" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
     if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
   done
   echo "Session directory: $proj  (run create-session.sh from here)"
+  # One worker session with its tools takes about 8 GB; more than 3 at once is hard to supervise.
+  if cores="$(ncpu)" && gb="$(mem_gb)"; then
+    cap=$((${gb%.*} / 8)); [ "$cap" -ge 1 ] || cap=1; [ "$cap" -le 3 ] || cap=3
+    echo "Machine: $cores cores, $gb GB memory; recommended parallel cap: $cap"
+  else
+    echo "Machine: unknown; recommended parallel cap: 2"
+  fi
   [ -n "$ms" ] || { echo "FAIL: managed-session skill not installed (no executable scripts/create-session.sh and stop-session.sh under \$MANAGED_SESSION_DIR, $proj/.claude/skills, ~/.claude/skills or ~/.agents/skills)"; fails=1; }
   echo "Role skills:"
   for name in $(grep -oE '`/[A-Za-z0-9_-]+`' "$map" | tr -d '`/' | awk '!seen[$0]++'); do
@@ -154,7 +195,7 @@ cmd_setup() {
 }
 
 cmd_resume() {
-  local n=0 do_lines=() line pane panes="" head verified count
+  local n=0 do_lines=() line pane panes="" head verified count load cores free high=0
   add_do() { n=$((n + 1)); do_lines+=("  $n. $1"); }
 
   echo "supervisor-check: resume $DIR"
@@ -169,6 +210,18 @@ cmd_resume() {
   else
     echo "main: unknown (no $CHECK/conf)"
     add_do "Run: $(q "$SELF") setup $(q "$DIR") --repo <path> --main <branch> [--test '<command>']"
+  fi
+
+  # A value that cannot be read prints as "?" and never counts as high.
+  load="$(loadavg)" || load=""; cores="$(ncpu)" || cores=""; free="$(memfree_pct)" || free=""
+  if [ -n "$load" ] && [ -n "$cores" ] && awk -v l="$load" -v c="$cores" -v k="$HIGH_LOAD_PER_CORE" 'BEGIN { exit !(l > c * k) }'; then high=1; fi
+  if [ -n "$free" ] && awk -v f="$free" -v m="$LOW_MEMFREE_PCT" 'BEGIN { exit !(f < m) }'; then high=1; fi
+  line="load: ${load:-?} on ${cores:-?} cores, memory free ${free:-?}%"
+  if [ "$high" -eq 1 ]; then
+    echo "$line (HIGH)"
+    add_do "The machine is overloaded: open no new session this turn. If the previous wake-up was also HIGH, tell the operator which sessions are running tests."
+  else
+    echo "$line"
   fi
 
   if [ -f "$DIR/state.md" ]; then
@@ -186,6 +239,11 @@ cmd_resume() {
     if ! printf '%s\n' "$config" | grep -qi 'session dir'; then
       echo "state.md Config: no session dir"
       add_do "Config has no session dir: run $(q "$SELF") preflight <project path> and write its Session directory into Config before you open a session."
+    fi
+    # Runs started before heavy-run.sh existed have no path for it in Config.
+    if ! printf '%s\n' "$config" | grep -q 'heavy-run\.sh'; then
+      echo "state.md Config: no heavy-run.sh path"
+      add_do "Config has no heavy-run.sh path: run $(q "$SELF") preflight <project path> and write its heavy-run.sh path and Machine line into Config; every brief runs the full test suite through it."
     fi
     case "$line" in "loop: paused") PAUSED=1 ;; *) PAUSED=0 ;; esac
   else
@@ -370,9 +428,14 @@ cmd_accept() {
   elif [ "$(git -C "$REPO" rev-parse --abbrev-ref HEAD)" != "$MAIN" ]; then
     bad "the checkout at $REPO is not on $MAIN, so the tests would not run on main"
   else
-    out="$(cd "$REPO" && bash -c "$TESTCMD" 2>&1)"; rc=$?
+    # One heavy command at a time on the machine: wait for a session's run instead of overlapping it.
+    out="$("$HR" --holder 2>/dev/null)"
+    [ -z "$out" ] || echo "wait  tests: another heavy run holds the lock, $out"
+    out="$(cd "$REPO" && "$HR" --timeout "$LOCK_WAIT_SECONDS" -c "$TESTCMD" 2>&1)"; rc=$?
     printf '%s\n' "$out" | tail -n 15 | sed 's/^/      | /'
     if [ "$rc" -eq 0 ]; then good "test command exited 0 (compare the count above with the baseline in state.md)"; tests="tests"
+    elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && printf '%s\n' "$out" | grep -q '^heavy-run: '; then
+      bad "tests (heavy-run lock not free): the test command did not run; the heavy-run line above says why. Run accept again once it is free"
     else bad "test command exited $rc"; fi
   fi
 
