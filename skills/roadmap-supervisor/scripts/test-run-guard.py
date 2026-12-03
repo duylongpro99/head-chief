@@ -494,7 +494,20 @@ def check_command(text, depth=0):
     text, bodies = split_heredocs(text)
     text = text.replace("\\\n", " ")  # a line continuation joins the lines
     # Backtick substitutions run, except inside single quotes.
-    for span in re.findall(r"`([^`]*)`", re.sub(r"'[^']*'", "''", text)):
+    # $(...) inside double quotes runs too; tokenizing keeps it inside one word.
+    live = re.sub(r"'[^']*'", "''", text)
+    spans = re.findall(r"`([^`]*)`", live)
+    start = live.find("$(")
+    while start != -1:
+        level, i = 0, start + 1
+        while i < len(live):
+            level += {"(": 1, ")": -1}.get(live[i], 0)
+            if level == 0:
+                break
+            i += 1
+        spans.append(live[start + 2:i])
+        start = live.find("$(", start + 2)
+    for span in spans:
         if depth < 6:
             check_command(span, depth + 1)
     for line, body in bodies:  # code or commands fed on stdin: `python3 - <<PY`, `bash <<EOF`

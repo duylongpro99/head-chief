@@ -99,6 +99,8 @@ refused 'true;(npx jest src)' '--runInBand'
 refused 'cd svc&&(npx jest src)' '--runInBand'
 refused 'diff <(npx jest src) x' '--runInBand'
 refused 'echo `npx jest src`' '--runInBand'
+refused 'echo "$(npx jest src)"' '--runInBand'
+refused 'echo "result: $(cd svc && $(echo npx) jest src)"' '--runInBand'
 refused 'npx cross-env CI=1 jest src' '--runInBand'
 refused 'npx dotenv -e .env -- jest src' '--runInBand'
 refused 'env-cmd jest src' '--runInBand'
@@ -149,6 +151,8 @@ passes 'npx cross-env CI=1 jest -i src'
 passes "bash /abs/heavy-run.sh -c 'npx jest'"
 passes "sh ./scripts/heavy-run.sh -c 'go test ./...'"
 passes "git commit -m 'run \`npx jest\` later'"
+passes 'echo "$(date) $(git rev-parse HEAD)"'
+passes "echo '\$(npx jest src)'"
 passes 'pnpm -F web lint'
 passes 'pnpm --filter web exec tsc --noEmit'
 passes 'turbo run lint --filter=web'
