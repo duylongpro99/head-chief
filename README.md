@@ -159,7 +159,8 @@ Installing `roadmap-supervisor` with `--project` also lets that repo's Claude se
 
 - creates the folder;
 - adds it to `<repo>/.claude/settings.local.json` under `permissions.additionalDirectories`, keeping other keys and the file's mode, and saving the previous file as `settings.local.json.bak` when it changes;
-- records the repo in `~/supervisor/.installs`.
+- records the repo in `~/supervisor/.installs`;
+- adds the test-run guard to the same file: a `PreToolUse` hook that refuses a test run without a worker limit ([`test-run-guard.md`](skills/roadmap-supervisor/references/test-run-guard.md)). Uninstall removes it and keeps any hook of your own.
 
 This needs `jq`. Without it, `install.sh` exits 1 and prints the JSON to merge by hand. It refuses a repo where git does not ignore `.claude/settings.local.json` unless you pass `--force`. A folder with no git works too: its root is the folder that holds `.claude`. Only per-repo settings are written, never `~/.claude/settings.json`; a global or `--agents` install only prints a reminder. A Bash sandbox needs no extra entry, because it can write to every directory in `additionalDirectories`.
 
@@ -168,9 +169,11 @@ This needs `jq`. Without it, `install.sh` exits 1 and prints the JSON to merge b
 ~/personal/head-chief/install.sh --project --skill roadmap-supervisor
 # remove the grant and the registry line (the folder itself is never deleted)
 ~/personal/head-chief/install.sh --uninstall --project --skill roadmap-supervisor
-# grant every registered repo again; a second run changes nothing
+# grant every registered repo again and install the test-run guard; a second run changes nothing
 ~/personal/head-chief/install.sh --sync-settings [--scan DIR ...] [--force] [--dry-run]
 ```
+
+After `git -C ~/personal/head-chief pull`, the skill's code is already current in every linked repo. Run `install.sh --sync-settings` once after a pull that adds a setting, such as the test-run guard.
 
 `--scan DIR` first registers every repo under `DIR` (up to 6 levels deep) whose `.claude/skills/roadmap-supervisor` links into this checkout. Repos that had the skill before this feature need one run:
 

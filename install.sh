@@ -16,7 +16,8 @@
 #   --force        replace an existing symlink that points elsewhere (never a real file or folder);
 #                  also grants access in a repo where git does not ignore settings.local.json
 #   --dry-run      print the actions without doing them
-#   --sync-settings  grant the supervisor folder to every repo in $SUPERVISOR_HOME/.installs;
+#   --sync-settings  grant the supervisor folder and install the test-run guard hook in every
+#                  repo in $SUPERVISOR_HOME/.installs; run it after pulling this checkout;
 #                  a repo that no longer exists is warned about and kept in the list
 #   --scan DIR     with --sync-settings: first add every repo under DIR (6 levels deep) whose
 #                  .claude/skills/roadmap-supervisor links into this checkout (repeatable)
@@ -24,8 +25,10 @@
 # roadmap-supervisor with --project also creates $SUPERVISOR_HOME (default ~/supervisor), adds
 # it to <repo>/.claude/settings.local.json permissions.additionalDirectories (needs jq; the old
 # file is kept as settings.local.json.bak when it changes) and records the repo in
-# $SUPERVISOR_HOME/.installs. --uninstall --project removes that entry and that line only;
-# the folder itself is never deleted. User-scope settings are never written.
+# $SUPERVISOR_HOME/.installs. It also adds the test-run guard (a PreToolUse hook running
+# skills/roadmap-supervisor/scripts/test-run-guard.py, which refuses a test run without a
+# worker limit) to the same file. --uninstall --project removes the entry, the hook and that
+# line only; the folder itself is never deleted. User-scope settings are never written.
 #
 # The links follow this checkout's current HEAD: switching branches here changes the
 # skill for every project that uses the link. Distribution still goes through
@@ -101,7 +104,9 @@ registry_remove() {
 }
 
 # write_settings <file> <jq filter>: apply the filter through a temp file, keeping the old
-# content in <file>.bak. Callers only call it when the content will change.
+# content in <file>.bak. Callers only call it when the content will change. A file written
+# twice in one run (grant, then guard) keeps the content it had before the run in .bak.
+backed_up=" "
 write_settings() {
   local file="$1" filter="$2" tmp
   [ "$dry" = 1 ] && return 0
@@ -109,13 +114,13 @@ write_settings() {
   tmp="$(mktemp "$file.XXXXXX")"
   if [ -f "$file" ]; then
     jq --arg d "$SUP" "$filter" "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
-    cp -p "$file" "$file.bak"
+    case "$backed_up" in *" $file "*) ;; *) cp -p "$file" "$file.bak"; backed_up="$backed_up$file " ;; esac
     # mktemp makes the file 0600; keep the mode the settings file already had.
     # GNU stat first: GNU `stat -f` prints file-system data and fails, BSD `stat -c` only fails.
     chmod "$(stat -c %a "$file" 2>/dev/null || stat -f %Lp "$file")" "$tmp"
   else
     jq --arg d "$SUP" "$filter" <<< '{}' > "$tmp" || { rm -f "$tmp"; return 1; }
-    chmod 644 "$tmp"
+    chmod 644 "$tmp"; backed_up="$backed_up$file "   # no old content: no .bak, now or later in this run
   fi
   mv "$tmp" "$file"
 }
@@ -156,6 +161,40 @@ grant_supervisor_dir() {
   # shellcheck disable=SC2016  # $d is a jq variable
   write_settings "$file" '.permissions = ((.permissions // {}) | .additionalDirectories = ((.additionalDirectories // []) + [$d]))' || return 1
   say "granted $SUP in $file"
+}
+
+# The test-run guard hook, by its command line. jq reads it as $ENV.GUARD_CMD.
+export GUARD_CMD="python3 -I $REPO/skills/$SUPERVISOR_SKILL/scripts/test-run-guard.py"
+# shellcheck disable=SC2016  # jq variables
+GUARD_FOUND='any((.hooks.PreToolUse // [])[]; any((.hooks // [])[]; .command == $ENV.GUARD_CMD))'
+
+# hooks_shape_ok <file>: hooks (if any) is an object whose PreToolUse (if any) is a list.
+hooks_shape_ok() {
+  jq -e 'type == "object" and ((.hooks // {}) | type == "object")
+         and (((.hooks // {}).PreToolUse // []) | type == "array")' "$1" > /dev/null 2>&1
+}
+
+# install_test_guard <root>: add the test-run guard hook to <root>'s settings.local.json.
+# Called after grant_supervisor_dir, which already refused a file git would commit.
+install_test_guard() {
+  local file="$1/.claude/settings.local.json"
+  command -v jq > /dev/null 2>&1 || { echo "error: jq is not installed; add the hook in references/test-run-guard.md to $file by hand" >&2; return 1; }
+  if [ -f "$file" ]; then
+    hooks_shape_ok "$file" || { echo "error: $file has a hooks section that is not an object of lists; add the test-run guard by hand" >&2; return 1; }
+    if jq -e "$GUARD_FOUND" "$file" > /dev/null; then echo "test-run guard already installed in $file"; return 0; fi
+  fi
+  write_settings "$file" '.hooks.PreToolUse = ((.hooks.PreToolUse // []) + [{"matcher": "Bash", "hooks": [{"type": "command", "timeout": 5, "command": $ENV.GUARD_CMD}]}])' || return 1
+  say "installed the test-run guard in $file"
+}
+
+# remove_test_guard <root>: take out the hook install_test_guard added, and nothing else.
+remove_test_guard() {
+  local file="$1/.claude/settings.local.json"
+  [ -f "$file" ] && command -v jq > /dev/null 2>&1 && hooks_shape_ok "$file" && jq -e "$GUARD_FOUND" "$file" > /dev/null || return 0
+  write_settings "$file" '.hooks.PreToolUse |= map(.hooks |= map(select(.command != $ENV.GUARD_CMD)) | select(.hooks != []))
+    | if .hooks.PreToolUse == [] then del(.hooks.PreToolUse) else . end
+    | if .hooks == {} then del(.hooks) else . end' || return 1
+  say "removed the test-run guard from $file"
 }
 
 # revoke_supervisor_dir <root>: undo the grant. The additionalDirectories key goes when its
@@ -200,7 +239,7 @@ if [ "$sync" = 1 ]; then
   failed=0
   for root in "${roots[@]}"; do
     if [ ! -d "$root" ]; then echo "warning: $root no longer exists; skipped (still listed in $REGISTRY)" >&2; continue; fi
-    grant_supervisor_dir "$root" || failed=1
+    if grant_supervisor_dir "$root"; then install_test_guard "$root" || failed=1; else failed=1; fi
   done
   exit "$failed"
 fi
@@ -263,6 +302,7 @@ for name in "${skills[@]}"; do
         echo "kept the $SUP grant: $SUPERVISOR_SKILL is still installed at $link"
       else
         revoke_supervisor_dir "$project_root" || failed=1
+        remove_test_guard "$project_root" || failed=1
       fi
     fi
     continue
@@ -301,7 +341,7 @@ done
 
 if [ "$supervisor_present" = 1 ]; then
   if [ -n "$project_root" ]; then
-    grant_supervisor_dir "$project_root" || failed=1
+    if grant_supervisor_dir "$project_root"; then install_test_guard "$project_root" || failed=1; else failed=1; fi
   else
     echo "note: $SUPERVISOR_SKILL needs access to $SUP, which is granted per repo: rerun with --project inside each repo, or use --sync-settings"
   fi

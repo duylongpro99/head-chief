@@ -8,7 +8,9 @@ jest through `node -e "require('jest').run(...)"`, which dropped the project's
 
 ## Setup (operator, once per supervised project)
 
-The operator adds the hook to the supervised project's `.claude/settings.local.json`:
+When the skill is linked with head-chief's `install.sh --project`, the hook is added for you;
+`install.sh --sync-settings` adds it to every registered repo. Otherwise the operator adds
+the hook to the supervised project's `.claude/settings.local.json`:
 changing their settings is their decision, not the supervisor's. It then covers every
 session that starts in that project, workers and supervisor, and nothing else on the
 machine. `supervisor-check.sh preflight` prints a WARN while it is missing.

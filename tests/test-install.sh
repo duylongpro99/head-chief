@@ -43,6 +43,9 @@ snapshot() {
 settings() { printf '%s/.claude/settings.local.json' "$1"; }
 dirs_of() { jq -c '.permissions.additionalDirectories' "$(settings "$1")" 2>/dev/null; }
 registered() { grep -qxF -- "$1" "$SUP/.installs" 2>/dev/null; }
+GUARD="python3 -I $REPO/skills/roadmap-supervisor/scripts/test-run-guard.py"
+# guards_in <repo>: how many PreToolUse Bash hooks run the test-run guard.
+guards_in() { jq --arg c "$GUARD" '[(.hooks.PreToolUse // [])[] | select(.matcher == "Bash") | (.hooks // [])[] | select(.command == $c)] | length' "$(settings "$1")" 2>/dev/null; }
 unregistered() { ! registered "$1"; }
 
 # Install into a repo with no settings file.
@@ -53,11 +56,24 @@ check "install creates the supervisor folder" [ -d "$SUP" ]
 check "install adds the folder to additionalDirectories" [ "$(dirs_of "$A")" = "[\"$SUP\"]" ]
 check "install records the repo in the registry" registered "$A"
 check "install with no settings file leaves no .bak" [ ! -e "$(settings "$A").bak" ]
+check "install adds the test-run guard hook" [ "$(guards_in "$A")" = 1 ]
 before="$(snapshot)"
 in_repo "$A" --project --skill roadmap-supervisor
 check "second install exits 0" [ "$RC" = 0 ]
 check "second install changes nothing" [ "$before" = "$(snapshot)" ]
 check "second install keeps one registry line" [ "$(grep -cxF -- "$A" "$SUP/.installs")" = 1 ]
+check "second install keeps one test-run guard hook" [ "$(guards_in "$A")" = 1 ]
+
+# A hook of the operator's own stays, before and after; uninstall takes only the guard out.
+H="$ROOT/repos/theta"; new_repo "$H"; mkdir -p "$H/.claude"
+own='{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"my-lint"}]}]}}'
+printf '%s\n' "$own" > "$(settings "$H")"
+in_repo "$H" --project --skill roadmap-supervisor
+check "install keeps the operator's own hook and adds the guard" \
+  [ "$(jq -c '.hooks.PreToolUse[0]' "$(settings "$H")")" = '{"matcher":"Edit","hooks":[{"type":"command","command":"my-lint"}]}' ] && [ "$(guards_in "$H")" = 1 ]
+check "the .bak holds the settings from before the install" [ "$(jq -c . "$(settings "$H").bak")" = "$own" ]
+in_repo "$H" --uninstall --project --skill roadmap-supervisor
+check "uninstall removes the guard and keeps the operator's own hook" [ "$(jq -c . "$(settings "$H")")" = "$own" ]
 
 # Existing keys survive, and the old content goes to .bak.
 B="$ROOT/repos/beta"; new_repo "$B"; mkdir -p "$B/.claude"
@@ -98,6 +114,7 @@ install_cmd --sync-settings --scan "$ROOT/scan"
 check "sync exits 1 because one repo is refused" [ "$RC" = 1 ]
 check "sync names the refused repo" grep -qF "$C/.claude/settings.local.json is not ignored" <<< "$OUT"
 check "sync grants the scanned repo" [ "$(dirs_of "$D")" = "[\"$SUP\"]" ]
+check "sync installs the test-run guard in the scanned repo" [ "$(guards_in "$D")" = 1 ]
 check "sync registers the scanned repo" registered "$D"
 check "sync ignores a link that points elsewhere" [ ! -e "$(settings "$E")" ]
 check "sync warns about a missing repo" grep -qF "$ROOT/repos/gone no longer exists" <<< "$OUT"
