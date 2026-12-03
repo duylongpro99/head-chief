@@ -34,9 +34,22 @@ Checks
 - Full suite: `<heavy-run.sh path from Config> -c '<test command with its env prefix>'`.
   <Runtime versions.> Run the full suite and every other heavy command (<list from Config,
   "Heavy commands">) only this way, started with `run_in_background`: it waits while another session's heavy
-  run is going, for up to 30 minutes, which is longer than one command may run. A
-  single test file runs without it. If it gives up waiting or cannot take the lock
-  (exit 75 or 73), report it; do not run the command bare.
+  run is going, for up to 30 minutes, which is longer than one command may run.
+- Every test runner call (jest, vitest, pytest, go test, cargo, playwright, any runner),
+  targeted ones too, carries `<worker limit from Config, "Test limits">` and keeps the
+  project's heap cap. Prefer the project's script through its package manager or task
+  runner (`npm test -- <paths>`, `pnpm test`, `make test`). One spec file may run without
+  the lock, with the runner's single-worker flag (`--runInBand` for jest); anything wider
+  goes through `heavy-run.sh`.
+- Never start a runner through inline code (`node -e`, `python -c`) or a hand-built
+  command that skips the project's test script.
+- Exit 126, 75 or 73, or "operation not permitted", from the wrapper, a package manager or
+  a launcher: report it to <supervisor-name> and stop. Do not work around it and do not
+  run the command bare.
+- Exit 124, or a run that seems hung: check `memory_pressure`, `sysctl vm.swapusage` and
+  `<heavy-run.sh path> --holder`, report what they show, and do not rerun.
+- After a restart or a `continue`, do not re-run the test or heavy command you were
+  running until <supervisor-name> confirms it is safe.
 - <Project-specific check, e.g. grep for IDs in new files and commit messages.>
 - A flaky test: rerun it alone and report it; do not edit the test to pass.
 

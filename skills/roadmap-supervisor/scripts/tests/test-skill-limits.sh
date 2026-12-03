@@ -43,6 +43,15 @@ printf '%s\n' "$step2" | grep -q 'operator-ideas\.md'; check "the wake-up steps 
 awk '/^Checks$/ { on = 1; next } /^Rules$/ { on = 0 } on' "$SKILL/references/brief-template.md" | grep -q 'heavy-run\.sh'
 check "the brief template runs the full suite through heavy-run.sh" $? "no heavy-run.sh between Checks and Rules in references/brief-template.md"
 
+checks="$(awk '/^Checks$/ { on = 1; next } /^Rules$/ { on = 0 } on' "$SKILL/references/brief-template.md")"
+printf '%s\n' "$checks" | grep -q 'Exit 126' && printf '%s\n' "$checks" | grep -q 'operation not permitted' \
+  && printf '%s\n' "$checks" | grep -q 'node -e'
+check "the brief template names exit 126 and the node -e ban" $? "Checks in references/brief-template.md lacks exit 126, \"operation not permitted\" or the node -e ban"
+
+printf '%s\n' "$checks" | grep -q 'Every test runner call' && printf '%s\n' "$checks" | grep -q 'Test limits' \
+  && printf '%s\n' "$checks" | grep -q 'Exit 124' && printf '%s\n' "$checks" | grep -q 'do not re-run'
+check "the brief template asks for the worker limit on every runner call" $? "Checks in references/brief-template.md lacks the Test limits rule, the exit 124 check or the no-rerun rule"
+
 grep -F -- '- **Parallel runs.**' "$SKILL/SKILL.md" | grep -q 'heavy-run\.sh'
 check "the Parallel runs rule names heavy-run.sh" $? "the \"Parallel runs\" bullet of SKILL.md does not name heavy-run.sh"
 

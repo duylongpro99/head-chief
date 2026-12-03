@@ -20,8 +20,8 @@
 # does not start one: a headless run waits for its background commands, and a real watcher
 # only exits on an operator edit.
 # The heavy-run lock lives under the run folder, and `resume` reads a calm machine from the
-# SUPERVISOR_CHECK_* variables, so the real machine's load never changes a result; a scenario
-# about load exports its own values in build.sh.
+# SUPERVISOR_CHECK_* variables (load, memory, swap and boot time), so the real machine never
+# changes a result; a scenario about load or a restart exports its own values in build.sh.
 # Every scenario has at least one check that needs the model to act, so --dry must FAIL.
 # Output: one line per check, then "<scenario> <model>: PASS|FAIL". Exit 1 when any run fails.
 # --keep leaves the run folder (printed at the end) for reading the transcript.
@@ -150,6 +150,7 @@ for sc in "${scenarios[@]}"; do
     export HERDR_ENV=1 MANAGED_SESSION_DIR="$ROOT/ms"
     export HEAVY_RUN_LOCK="$ROOT/heavy-run.lock"
     export SUPERVISOR_CHECK_LOADAVG=1.50 SUPERVISOR_CHECK_NCPU=8 SUPERVISOR_CHECK_MEMFREE_PCT=60
+    export SUPERVISOR_CHECK_SWAP_USED_PCT=20 SUPERVISOR_CHECK_BOOTTIME=1000
     PROMPT=""; RUN_DIR=""
     build_base
     # shellcheck disable=SC1090
