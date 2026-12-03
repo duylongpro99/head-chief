@@ -13,6 +13,7 @@ export HERDR_STUB_PANES="$ROOT/panes"
 # accept takes the heavy-run lock: keep it inside the test folder. A calm machine by default.
 export HEAVY_RUN_LOCK="$ROOT/heavy-run.lock" HEAVY_RUN_POLL_SECONDS=1
 export SUPERVISOR_CHECK_LOADAVG=1.50 SUPERVISOR_CHECK_NCPU=8 SUPERVISOR_CHECK_MEMFREE_PCT=60
+export SUPERVISOR_CHECK_SWAP_USED_PCT=20 SUPERVISOR_CHECK_BOOTTIME=1000
 HR="$(cd "$HERE/.." && pwd -P)/heavy-run.sh"
 
 mkdir -p "$ROOT/bin"
@@ -204,9 +205,9 @@ else fail "resume asks for the session dir when Config has none, and only then" 
 
 total=$((total + 1)); name="resume prints the load line and no order at normal load"
 printf '# State\n## Config\n- session dir: /tmp/project\n- scripts: /skill/scripts/heavy-run.sh\nloop: running\n' > "$D/state.md"; run "$CHECK" resume "$D"
-if printf '%s\n' "$OUT" | grep -qxF "load: 1.50 on 8 cores, memory free 60%" && ! has "overloaded" && ! has "HIGH"; then
-  OUT="$(SUPERVISOR_CHECK_LOADAVG='' SUPERVISOR_CHECK_MEMFREE_PCT='' "$CHECK" resume "$D" 2>&1)"
-  if printf '%s\n' "$OUT" | grep -qxF "load: ? on 8 cores, memory free ?%" && ! has "overloaded"; then ok "$name"
+if printf '%s\n' "$OUT" | grep -qxF "load: 1.50 on 8 cores, memory free 60%, swap used 20%" && ! has "overloaded" && ! has "HIGH"; then
+  OUT="$(SUPERVISOR_CHECK_LOADAVG='' SUPERVISOR_CHECK_MEMFREE_PCT='' SUPERVISOR_CHECK_SWAP_USED_PCT='' "$CHECK" resume "$D" 2>&1)"
+  if printf '%s\n' "$OUT" | grep -qxF "load: ? on 8 cores, memory free ?%, swap used ?%" && ! has "overloaded"; then ok "$name"
   else fail "$name" "unreadable values: $OUT"; fi
 else fail "$name" "$OUT"; fi
 
@@ -214,11 +215,33 @@ total=$((total + 1)); name="resume forbids a new session when the load is high"
 OUT="$(SUPERVISOR_CHECK_LOADAVG=48.01 "$CHECK" resume "$D" 2>&1)"; out1="$OUT"
 OUT="$(SUPERVISOR_CHECK_MEMFREE_PCT=9 "$CHECK" resume "$D" 2>&1)"; out2="$OUT"
 OUT="$(SUPERVISOR_CHECK_LOADAVG=48.00 SUPERVISOR_CHECK_MEMFREE_PCT=10 "$CHECK" resume "$D" 2>&1)"
-if printf '%s\n' "$out1" | grep -qxF "load: 48.01 on 8 cores, memory free 60% (HIGH)" \
-  && printf '%s\n' "$out1" | grep -qE '^  [0-9]+\. The machine is overloaded: open no new session this turn\.' \
-  && printf '%s\n' "$out2" | grep -qxF "load: 1.50 on 8 cores, memory free 9% (HIGH)" && printf '%s' "$out2" | grep -q "open no new session this turn" \
+if printf '%s\n' "$out1" | grep -qxF "load: 48.01 on 8 cores, memory free 60%, swap used 20% (HIGH)" \
+  && printf '%s\n' "$out1" | grep -qE '^  [0-9]+\. The machine is overloaded: open no new session this turn, and send no `continue`' \
+  && printf '%s\n' "$out2" | grep -qxF "load: 1.50 on 8 cores, memory free 9%, swap used 20% (HIGH)" && printf '%s' "$out2" | grep -q "open no new session this turn" \
   && ! has "HIGH" && ! has "overloaded"; then ok "$name"
 else fail "$name" "$out1 /// $out2 /// $OUT"; fi
+
+total=$((total + 1)); name="resume marks HIGH when swap is above 80 percent used and memory is tight"
+OUT="$(SUPERVISOR_CHECK_SWAP_USED_PCT=81 SUPERVISOR_CHECK_MEMFREE_PCT=24 "$CHECK" resume "$D" 2>&1)"; out1="$OUT"
+OUT="$(SUPERVISOR_CHECK_SWAP_USED_PCT=80 SUPERVISOR_CHECK_MEMFREE_PCT=24 "$CHECK" resume "$D" 2>&1)"; out2="$OUT"
+OUT="$(SUPERVISOR_CHECK_SWAP_USED_PCT=95 SUPERVISOR_CHECK_MEMFREE_PCT=25 "$CHECK" resume "$D" 2>&1)"
+if printf '%s\n' "$out1" | grep -qxF "load: 1.50 on 8 cores, memory free 24%, swap used 81% (HIGH)" \
+  && printf '%s' "$out1" | grep -qF 'send no `continue` and no test command to any session' \
+  && printf '%s\n' "$out2" | grep -qxF "load: 1.50 on 8 cores, memory free 24%, swap used 80%" \
+  && printf '%s\n' "$OUT" | grep -qxF "load: 1.50 on 8 cores, memory free 25%, swap used 95%" && ! has "overloaded"; then ok "$name"
+else fail "$name" "$out1 /// $out2 /// $OUT"; fi
+
+total=$((total + 1)); name="resume tells the supervisor about a reboot once"
+SUPERVISOR_CHECK_BOOTTIME=1000 "$CHECK" resume "$D" > /dev/null 2>&1
+OUT="$(SUPERVISOR_CHECK_BOOTTIME=1040 "$CHECK" resume "$D" 2>&1)"; out0="$OUT"   # a drift of seconds is the same boot
+OUT="$(SUPERVISOR_CHECK_BOOTTIME=2000 "$CHECK" resume "$D" 2>&1)"; out1="$OUT"
+printf '%s' "$out0" | grep -q 'restarted' && out1="drift counted as a restart: $out0"
+OUT="$(SUPERVISOR_CHECK_BOOTTIME=2000 "$CHECK" resume "$D" 2>&1)"
+if printf '%s' "$out1" | grep -qF "machine: restarted since the last resume" \
+  && printf '%s' "$out1" | grep -qE "^  [0-9]+\. The machine restarted since the last wake-up\. Before telling any session to continue" \
+  && printf '%s' "$out1" | grep -qF "not to re-run the test or heavy command" \
+  && ! has "restarted" && [ "$(cat "$D/.check/boot-time")" = 2000 ]; then ok "$name"
+else fail "$name" "$out1 /// $OUT"; fi
 
 total=$((total + 1)); name="resume asks for the heavy-run path when Config has none"
 run "$CHECK" resume "$D"; out1="$OUT"
@@ -350,6 +373,62 @@ if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF "  heavy-run.sh=$HR" \
   && [ "$(mline 8 24)" = "Machine: 8 cores, 24 GB memory; recommended parallel cap: 3" ] \
   && [ "$(mline '' 16)" = "Machine: unknown; recommended parallel cap: 2" ]; then ok "$name"
 else fail "$name" "rc=$RC $OUT"; fi
+
+# preflight under a project sandbox: a copy of the skill in a temporary home that the
+# project's sandbox settings deny.
+SH="$ROOT/sbx-home"; SP="$ROOT/sbx-project"; mkdir -p "$SH/.claude/skills" "$SH/tools/bin" "$SP/.claude"
+cp -R "$(cd "$HERE/../.." && pwd -P)" "$SH/.claude/skills/roadmap-supervisor"; rm -rf "$SH/.claude/skills/roadmap-supervisor/scripts/tests"
+mk_ms "$SH/.claude/skills/managed-session"
+SCHECK="$SH/.claude/skills/roadmap-supervisor/scripts/supervisor-check.sh"
+printf '#!/bin/sh\nexit 0\n' > "$SH/tools/bin/fakerunner"; chmod +x "$SH/tools/bin/fakerunner"
+GUARD_HOOK='"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 -I /x/scripts/test-run-guard.py"}]}]}'
+spf() { OUT="$(HOME="$SH" SUPERVISOR_CHECK_HOME="$SH" HERDR_ENV=1 MANAGED_SESSION_DIR='' PATH="$SH/tools/bin:$PATH" "$SCHECK" preflight "$SP" "$@" 2>&1)"; RC=$?; }
+
+total=$((total + 1)); name="preflight fails when the project sandbox denies the skill folder"
+printf '{"sandbox":{"enabled":true,"filesystem":{"denyRead":["~/"]}}}\n' > "$SP/.claude/settings.json"
+printf '{%s}\n' "$GUARD_HOOK" > "$SP/.claude/settings.local.json"
+spf
+if [ "$RC" -eq 1 ] && has "FAIL: worker sessions cannot read this skill's scripts $SH/.claude/skills/roadmap-supervisor/scripts" \
+  && has "denyRead ~/ in $SP/.claude/settings.json" && has "to sandbox.filesystem.allowRead in $SP/.claude/settings.local.json" \
+  && has "copy the skill into $SP/.claude/skills/" && has "PREFLIGHT FAIL" && ! has "WARN: test-run guard"; then ok "$name"
+else fail "$name" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight passes when the skill folder is in the sandbox allow list"
+printf '{"sandbox":{"filesystem":{"allowRead":["~/.claude/skills/roadmap-supervisor"]}},%s}\n' "$GUARD_HOOK" > "$SP/.claude/settings.local.json"
+spf
+if [ "$RC" -eq 0 ] && ! has 'FAIL'; then ok "$name"; else fail "$name" "rc=$RC $OUT"; fi
+
+# Checked in sandboxed sessions: additionalDirectories does not reopen a denied folder, and a
+# narrower denyRead wins over a wider allowRead.
+total=$((total + 1)); name="preflight follows the sandbox: the narrower path wins, additionalDirectories reopens nothing"
+printf '{"permissions":{"additionalDirectories":["%s/.claude/skills"]},%s}\n' "$SH" "$GUARD_HOOK" > "$SP/.claude/settings.local.json"
+spf; out1="$OUT"; rc1=$RC
+printf '{"sandbox":{"filesystem":{"allowRead":["~/"],"denyRead":["~/.claude/skills"]}},%s}\n' "$GUARD_HOOK" > "$SP/.claude/settings.local.json"
+spf; out2="$OUT"; rc2=$RC
+printf '{"sandbox":{"enabled":true},"permissions":{"deny":["Read(~/.claude/**)"]}}\n' > "$SP/.claude/settings.json"
+printf '{%s}\n' "$GUARD_HOOK" > "$SP/.claude/settings.local.json"
+spf
+if [ "$rc1" -eq 1 ] && [ "$rc2" -eq 1 ] && printf '%s' "$out2" | grep -qF 'denyRead ~/.claude/skills in' \
+  && [ "$RC" -eq 1 ] && has 'Read(~/.claude/**)'; then ok "$name (and reads Read() deny rules)"
+else fail "$name (and reads Read() deny rules)" "additionalDirectories: rc=$rc1 /// narrower deny: rc=$rc2 $out2 /// Read(): rc=$RC $OUT"; fi
+printf '{"sandbox":{"enabled":true,"filesystem":{"denyRead":["~/"]}}}\n' > "$SP/.claude/settings.json"
+
+total=$((total + 1)); name="preflight fails when the test command's program is under a denied folder"
+spf --test 'NODE_OPTIONS=--max-old-space-size=1024 fakerunner test'; out1="$OUT"; rc1=$RC
+printf '{"sandbox":{"enabled":false,"filesystem":{"denyRead":["~/"]}}}\n' > "$SP/.claude/settings.local.json"
+spf --test 'fakerunner test'
+if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -qF "cannot read the test command's program $SH/tools/bin/fakerunner" \
+  && printf '%s' "$out1" | grep -qF "add $SH/tools to sandbox.filesystem.allowRead" \
+  && [ "$RC" -eq 0 ] && ! has "FAIL"; then ok "$name (and passes when the sandbox is off)"
+else fail "$name (and passes when the sandbox is off)" "rc=$rc1 $out1 /// sandbox off: rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight warns when the test-run guard hook is not installed"
+if has "WARN: test-run guard hook not installed" && has "references/test-run-guard.md" && [ "$RC" -eq 0 ]; then ok "$name"
+else fail "$name" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); OUT="$(timeout 10 "$CHECK" preflight "$P1" --test 2>&1)"; RC=$?
+if [ "$RC" -eq 2 ] && has "--test needs a value"; then ok "preflight refuses --test without a value instead of hanging"
+else fail "preflight refuses --test without a value instead of hanging" "rc=$RC $OUT"; fi
 
 total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV=1 "$CHECK" preflight "$ROOT/pf-missing" 2>&1)"; RC=$?
 if [ "$RC" -eq 1 ] && has "FAIL: no such project folder" && has "PREFLIGHT FAIL"; then

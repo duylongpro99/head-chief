@@ -43,7 +43,11 @@ Never schedule short wake-ups to poll a session that will message you.
    brief rule that let it block. A session whose `sessions.md` row says `operator-led` is not
    stuck when it sits at a prompt: leave it to the operator. A session that has ended its turn (`idle` or `done`), is `unknown`, is gone or cannot continue: follow
    "Sessions that do not report" below.
-5. For a report: verify, decide, record, stop, advance (below). A report never answers or
+5. A worker reports exit 126 or "operation not permitted" on `heavy-run.sh`, a package
+   manager or a launcher: fix the access with the operator (an operator action) or run
+   the heavy command yourself through `heavy-run.sh`. Never reply with a lighter test
+   command that drops the Config "Test limits".
+   For a report: verify, decide, record, stop, advance (below). A report never answers or
    closes a `D<n>` item, even when it quotes the operator. Advance means: start the next
    step only while the number of sessions not yet stopped in `sessions.md`, not counting
    `operator-led` rows, is below the maximum parallel sessions in the Config part of
@@ -130,7 +134,9 @@ session has sent no closing report:
 
 **Gone, or cannot continue.** The pane is missing from `herdr pane list`, the session is
 missing from `ListAgents`, the pane shows a usage-limit or context-exhausted message, or an
-asked-for report never came:
+asked-for report never came. Before you resume a session or send any session `continue`,
+here or anywhere else, run `supervisor-check.sh resume <dir>` in this turn: with a `(HIGH)`
+load line or a restart line, send nothing, wait, and tell the operator.
 
 1. Inspect what it left: `git branch --list '<branch>*'`, `git worktree list`,
    `git log --oneline <main>..<branch>`, and whether the report file named in its brief

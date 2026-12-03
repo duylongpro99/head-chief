@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # supervisor-check.sh — the mechanical checks of a roadmap supervisor, without calling any model.
 #
-#   supervisor-check.sh preflight <project path>
+#   supervisor-check.sh preflight <project path> [--test '<command>']
 #   supervisor-check.sh setup  <dir> --repo <path> --main <branch> [--test '<command>']
 #   supervisor-check.sh resume <dir>
 #   supervisor-check.sh accept <dir> <item> <sha> [--merge] [--also <sha>]... [--running <sha>]...
@@ -19,18 +19,27 @@
 #   absolute session directory (the folder create-session.sh must run from: a new session
 #   takes the current directory and sees only the skills installed there), the machine
 #   (cores, memory) with the parallel cap to recommend for it, and each missing role skill.
-#   Exits 1 only when the project folder, Herdr or a script is missing; a missing role skill is a warning.
+#   When the sandbox is on in the project's .claude/settings.json, .claude/settings.local.json
+#   or ~/.claude/settings.json, it fails when a sandbox.filesystem.denyRead entry (or a
+#   permissions.deny Read(...) rule) covers this skill's scripts folder or the program of --test
+#   and no narrower allowRead entry reopens it: worker sessions could not run heavy-run.sh or
+#   the tests (exit 126). The narrower path wins; a deny wins a tie. It warns when no PreToolUse
+#   hook in the project settings runs test-run-guard.py (see references/test-run-guard.md).
+#   Exits 1 only when the project folder, Herdr or a script is missing, or the sandbox blocks
+#   one; a missing role skill or guard hook is a warning.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
 #   commits not checked yet, the machine's load (marked HIGH when the 1-minute load is above
-#   six times the cores or free memory is below 10 percent), the loop state, TBD values and a
+#   six times the cores, free memory is below 10 percent, or swap is more than 80 percent
+#   used while free memory is below 25 percent), a restart of the machine since the last resume, the loop state, TBD values and a
 #   missing session dir or heavy-run.sh path in state.md Config, the sessions.md rows
 #   still running and whether their panes exist, the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
-#   and the rules in resume-rules.txt. It changes nothing.
+#   and the rules in resume-rules.txt. It changes nothing but <dir>/.check/boot-time, the
+#   machine's boot time it compares with on the next resume.
 # accept, then confirm: the only way an item becomes done. <sha> is the commit the report cites. Checks:
 #   - <sha> is on the main branch; with --merge it is also a --no-ff merge (two parents);
 #   - every first-parent commit on main after the verified head is <sha>, an --also commit of
@@ -70,6 +79,12 @@ HR="$HERE/heavy-run.sh"
 # package at a time reaches about 5 times the cores on a 10-core machine; two runs at once reached 7.6.
 HIGH_LOAD_PER_CORE=6
 LOW_MEMFREE_PCT=10
+# Swap this full while memory is this tight is about to run out: in one run a jest run without
+# a worker limit filled the swap in under a minute and the machine had to be restarted. Swap
+# alone does not count: macOS grows the swap total only as it needs it, so a calm machine
+# that swapped once shows it more than 80 percent used for days.
+HIGH_SWAP_USED_PCT=80
+SWAP_LOW_MEMFREE_PCT=25
 # How long accept waits for the heavy-run lock before it fails: it must fit in one tool call.
 LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
 
@@ -136,9 +151,118 @@ memfree_pct() {
   num "$(memory_pressure 2>/dev/null | tail -n 1 | grep -oE '[0-9]+%' | tr -d '%')" && return
   num "$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t > 0) printf "%d", a * 100 / t }' /proc/meminfo 2>/dev/null)"
 }
+# Percentage of swap in use; nothing when there is no swap.
+swap_used_pct() {
+  if [ -n "${SUPERVISOR_CHECK_SWAP_USED_PCT+x}" ]; then num "$SUPERVISOR_CHECK_SWAP_USED_PCT"; return; fi
+  num "$(sysctl -n vm.swapusage 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { if ($i == "total") t = $(i + 2); if ($i == "used") u = $(i + 2) }
+    } END { t += 0; u += 0; if (t > 0) printf "%d", u * 100 / t }')" && return
+  num "$(awk '/^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { if (t > 0) printf "%d", (t - f) * 100 / t }' /proc/meminfo 2>/dev/null)"
+}
+# Boot time in seconds since the epoch.
+boot_time() {
+  if [ -n "${SUPERVISOR_CHECK_BOOTTIME+x}" ]; then num "$SUPERVISOR_CHECK_BOOTTIME"; return; fi
+  num "$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')" && return
+  num "$(awk '/^btime / { print $2 }' /proc/stat 2>/dev/null)"
+}
+
+# sandbox_check <project> <program path>...: prints a FAIL per folder or program worker
+# sessions cannot read under the project's sandbox settings, and a WARN when the test-run
+# guard hook is not installed. Exits with the number of FAILs. JSON parsing only.
+sandbox_check() {
+  python3 -I - "$HERE" "${SUPERVISOR_CHECK_HOME:-$HOME}" "$@" <<'PY'
+import fnmatch, json, os, re, sys
+skill, home, proj, progs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+def load(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+files = [(os.path.join(home, ".claude", "settings.json"), os.path.join(home, ".claude")),
+         (os.path.join(proj, ".claude", "settings.json"), proj),
+         (os.path.join(proj, ".claude", "settings.local.json"), proj)]
+# The project folder is the sessions' working folder: counted as readable.
+enabled, fs_off, deny, allow = False, False, [], [os.path.realpath(proj)]
+for path, base in files:  # later files take precedence for the flags; lists add up
+    d = load(path)
+    sb = d.get("sandbox") if isinstance(d.get("sandbox"), dict) else {}
+    if isinstance(sb.get("enabled"), bool):
+        enabled = sb["enabled"]
+    fsys = sb.get("filesystem") if isinstance(sb.get("filesystem"), dict) else {}
+    if isinstance(fsys.get("disabled"), bool):
+        fs_off = fsys["disabled"]
+    def paths(v):
+        return [e for e in v if isinstance(e, str) and e] if isinstance(v, list) else []
+    def expand(e):
+        if e == "~" or e.startswith("~/"):
+            return home + e[1:]
+        if e.startswith("//"):
+            return e[1:]
+        return e if e.startswith("/") else os.path.normpath(os.path.join(base, e))
+    deny += [(e, expand(e), path) for e in paths(fsys.get("denyRead"))]
+    allow += [expand(e) for e in paths(fsys.get("allowRead"))]
+    # Read(...) deny rules merge into the sandbox. Their paths: //abs, ~/home, /relative to
+    # the settings file's base, anything else relative to the project.
+    perms = d.get("permissions") if isinstance(d.get("permissions"), dict) else {}
+    for rule in paths(perms.get("deny")):
+        m = re.match(r"^Read\((.+)\)$", rule)
+        if m:
+            r = m.group(1)
+            full = r[1:] if r.startswith("//") else home + r[1:] if r.startswith("~/") else \
+                os.path.normpath(os.path.join(base if r.startswith("/") else proj, r.lstrip("/")))
+            deny.append((rule, full, path))
+def covers(pattern, target):
+    pattern = pattern.rstrip("/") or "/"
+    if any(c in pattern for c in "*?["):
+        return fnmatch.fnmatch(target, pattern) or fnmatch.fnmatch(target, pattern + "/*")
+    return target == pattern or target.startswith(pattern if pattern == "/" else pattern + "/")
+fails = 0
+def depth(pattern):
+    return len([p for p in pattern.split("/") if p and not any(c in p for c in "*?[")])
+def blocked(target):
+    # The narrower path wins; a deny wins a tie.
+    hits = [d for d in deny if covers(d[1], target)]
+    if not hits:
+        return None
+    hit = max(hits, key=lambda d: depth(d[1]))
+    opens = [a for a in allow if covers(a, target)]
+    return None if opens and max(depth(a) for a in opens) > depth(hit[1]) else hit
+if enabled and not fs_off:
+    for label, target in [("this skill's scripts " + skill, skill)] + [("the test command's program " + p, p) for p in progs]:
+        hit = blocked(os.path.realpath(target)) or blocked(target)
+        if hit:
+            fails += 1
+            # A program needs its whole installation (bin/ and lib/), not only its own folder.
+            folder = target if target == skill else os.path.dirname(target)
+            if os.path.basename(folder) == "bin":
+                folder = os.path.dirname(folder)
+            print(f"FAIL: worker sessions cannot read {label} under the project sandbox (denyRead {hit[0]} in {hit[2]}); "
+                  f"heavy-run.sh or the tests would exit 126. Fix (operator): add {folder} to sandbox.filesystem.allowRead "
+                  f"in {proj}/.claude/settings.local.json (permissions.additionalDirectories does not reopen it)"
+                  + (f", or copy the skill into {proj}/.claude/skills/" if target == skill else ""))
+guard = False
+for path, _ in files[1:]:
+    hooks = load(path).get("hooks")
+    groups = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    for g in groups if isinstance(groups, list) else []:
+        for h in (g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []):
+            if isinstance(h, dict) and "test-run-guard.py" in str(h.get("command", "")):
+                guard = True
+if not guard:
+    print(f"WARN: test-run guard hook not installed in {proj}/.claude/settings.local.json; see references/test-run-guard.md")
+sys.exit(min(fails, 1))
+PY
+}
 
 cmd_preflight() {
-  local proj="$DIR" fails=0 ms="" d s name map="$HERE/../references/role-skill-map.md" cores gb cap
+  local proj="$DIR" fails=0 ms="" d s name map="$HERE/../references/role-skill-map.md" cores gb cap test="" prog progs=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --test) [ "$#" -ge 2 ] || die "preflight: --test needs a value"; test="$2"; shift 2 ;;
+      *) die "preflight: unknown argument $1" ;;
+    esac
+  done
   [ "${HERDR_ENV:-}" = 1 ] || { echo "FAIL: HERDR_ENV is not 1; this skill needs a session inside Herdr"; fails=1; }
   for d in "${MANAGED_SESSION_DIR:-}" "$proj/.claude/skills/managed-session" \
            "$HOME/.claude/skills/managed-session" "$HOME/.agents/skills/managed-session"; do
@@ -158,6 +282,17 @@ cmd_preflight() {
     echo "Machine: unknown; recommended parallel cap: 2"
   fi
   [ -n "$ms" ] || { echo "FAIL: managed-session skill not installed (no executable scripts/create-session.sh and stop-session.sh under \$MANAGED_SESSION_DIR, $proj/.claude/skills, ~/.claude/skills or ~/.agents/skills)"; fails=1; }
+  # The program of the test command, past VAR=value prefixes, as worker sessions would run it.
+  if [ -n "$test" ]; then
+    for prog in $test; do case "$prog" in *=*) continue ;; esac; break; done
+    prog="$(command -v "$prog" 2>/dev/null)" && [ -n "$prog" ] && case "$prog" in /*) progs+=("$prog") ;; esac
+  fi
+  sandbox_check "$proj" ${progs[@]+"${progs[@]}"}
+  case "$?" in
+    0) ;;
+    1) fails=1 ;;
+    *) echo "WARN: sandbox check skipped: python3 failed or is missing; check the project's sandbox settings by hand" ;;
+  esac
   echo "Role skills:"
   for name in $(grep -oE '`/[A-Za-z0-9_-]+`' "$map" | tr -d '`/' | awk '!seen[$0]++'); do
     if d="$(skill_dir "$proj" "$name")"; then echo "  ok $name ($d)"
@@ -171,9 +306,9 @@ cmd_setup() {
   local repo="" main="" test="" have_test=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --repo) repo="${2:-}"; shift 2 ;;
-      --main) main="${2:-}"; shift 2 ;;
-      --test) test="${2:-}"; have_test=1; shift 2 ;;
+      --repo) [ "$#" -ge 2 ] || die "setup: --repo needs a value"; repo="$2"; shift 2 ;;
+      --main) [ "$#" -ge 2 ] || die "setup: --main needs a value"; main="$2"; shift 2 ;;
+      --test) [ "$#" -ge 2 ] || die "setup: --test needs a value"; test="$2"; have_test=1; shift 2 ;;
       *) die "setup: unknown argument $1" ;;
     esac
   done
@@ -195,7 +330,7 @@ cmd_setup() {
 }
 
 cmd_resume() {
-  local n=0 do_lines=() line pane panes="" head verified count load cores free high=0
+  local n=0 do_lines=() line pane panes="" head verified count load cores free swap boot high=0
   add_do() { n=$((n + 1)); do_lines+=("  $n. $1"); }
 
   echo "supervisor-check: resume $DIR"
@@ -213,15 +348,26 @@ cmd_resume() {
   fi
 
   # A value that cannot be read prints as "?" and never counts as high.
-  load="$(loadavg)" || load=""; cores="$(ncpu)" || cores=""; free="$(memfree_pct)" || free=""
+  load="$(loadavg)" || load=""; cores="$(ncpu)" || cores=""; free="$(memfree_pct)" || free=""; swap="$(swap_used_pct)" || swap=""
   if [ -n "$load" ] && [ -n "$cores" ] && awk -v l="$load" -v c="$cores" -v k="$HIGH_LOAD_PER_CORE" 'BEGIN { exit !(l > c * k) }'; then high=1; fi
   if [ -n "$free" ] && awk -v f="$free" -v m="$LOW_MEMFREE_PCT" 'BEGIN { exit !(f < m) }'; then high=1; fi
-  line="load: ${load:-?} on ${cores:-?} cores, memory free ${free:-?}%"
+  if [ -n "$swap" ] && [ -n "$free" ] && awk -v s="$swap" -v m="$HIGH_SWAP_USED_PCT" -v f="$free" -v l="$SWAP_LOW_MEMFREE_PCT" \
+    'BEGIN { exit !(s > m && f < l) }'; then high=1; fi
+  line="load: ${load:-?} on ${cores:-?} cores, memory free ${free:-?}%, swap used ${swap:-?}%"
   if [ "$high" -eq 1 ]; then
     echo "$line (HIGH)"
-    add_do "The machine is overloaded: open no new session this turn. If the previous wake-up was also HIGH, tell the operator which sessions are running tests."
+    add_do "The machine is overloaded: open no new session this turn, and send no \`continue\` and no test command to any session. If the previous wake-up was also HIGH, tell the operator which sessions are running tests."
   else
     echo "$line"
+  fi
+  # A restart since the last resume: a resumed worker re-runs the command it was running.
+  if boot="$(boot_time)" && [ -d "$CHECK" ]; then
+    # Boot times read a little apart (Linux btime, a clock step) are the same boot.
+    if [ -f "$CHECK/boot-time" ] && ! awk -v a="$(cat "$CHECK/boot-time")" -v b="$boot" 'BEGIN { d = a - b; exit !(d <= 60 && d >= -60) }'; then
+      echo "machine: restarted since the last resume"
+      add_do "The machine restarted since the last wake-up. Before telling any session to continue, check this load line is not HIGH, and tell each worker not to re-run the test or heavy command it was running until you confirm it is safe."
+    fi
+    printf '%s\n' "$boot" > "$CHECK/boot-time"
   fi
 
   if [ -f "$DIR/state.md" ]; then
@@ -536,7 +682,7 @@ cmd_confirm() {
 cmd_accepted() { [ -s "$DIR/accepted.tsv" ] && cat "$DIR/accepted.tsv"; return 0; }
 
 case "$cmd" in
-  preflight) cmd_preflight ;;
+  preflight) cmd_preflight "$@" ;;
   setup) cmd_setup "$@" ;;
   resume) cmd_resume ;;
   accept) cmd_accept "$@" ;;
