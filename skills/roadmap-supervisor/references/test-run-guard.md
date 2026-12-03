@@ -31,9 +31,11 @@ The limit is 2 workers. To change it, prefix the command:
 
 ## What it checks
 
-The command is split on `;`, `&&`, `||`, `|`, `&` and newlines; `VAR=x`, `env`, `timeout`,
-`nice`, `nohup`, `time`, `sudo`, `stdbuf` and `cd` (its own segment) are skipped; `sh -c '...'`,
-`eval` and a heredoc fed to a shell are checked inside. Other heredoc bodies (a file, a
+The command is split on `;`, `&&`, `||`, `|`, `&`, `(`, `)` and newlines, also when they are
+written together (`)&&`, `&& \` and a new line); `VAR=x`, `env`, `timeout`, `nice`, `nohup`,
+`time`, `sudo`, `stdbuf`, `setsid`, `watch` and `cd` (its own segment) are skipped;
+`sh -c '...'`, `env -S '...'`, `eval`, `$(...)`, backticks, `<(...)` and a heredoc fed to a
+shell are checked inside. `bash <path>/heavy-run.sh -c '...'` passes like the wrapper itself. Other heredoc bodies (a file, a
 commit message) are text, except code fed to `node`, `python`, `ruby`, `bun` or `deno` that
 calls a runner's API. A version on the package name (`npx jest@29`) is the same runner.
 
@@ -41,8 +43,8 @@ calls a runner's API. A version on the package name (`npx jest@29`) is the same 
 |---|---|
 | Anything through `heavy-run.sh` | passes: the lock owns that run |
 | A project script: `npm test -- <paths>`, `npm run …`, `pnpm test`, `yarn test`, `bun run test`, `deno task`, `make`, `just`, `task`, `mise run`, `composer`, `rake` | passes: the script holds the project's limits |
-| Workspace fan-out: `pnpm -r` or a `--filter` that selects several packages (a glob, `...`, `^`, or more than one), `yarn workspaces foreach -p`, `turbo run` without one concrete `--filter`, `nx run-many`/`affected`, `lerna run` | needs `--workspace-concurrency=N`, `-j N`, `--concurrency=N` or `--parallel=N` (N at most the limit); `npm -ws` and `yarn workspaces foreach` without `-p` are serial and pass |
-| A runner below, also through `npx`, `bunx`, `pnpm exec`/`dlx`, `yarn exec`/`dlx`, `npm exec`, `bun x`, `uv run`, `uvx`, `poetry run`, `pipenv run`, `pipx run`, `hatch run`, `pdm run`, `bundle exec`, `python -m`, `node <runner bin>`, `xargs` | checked against the table |
+| Workspace fan-out: `pnpm -r` or a `--filter` that selects several packages (a glob, `...`, `^`, or more than one), `yarn workspaces foreach -p` (also `-pA`, `-Apt`), `pnpm recursive`, `turbo run` without one concrete `--filter`, `nx run-many`/`affected`, `lerna run` | needs `--workspace-concurrency=N`, `-j N`, `--concurrency=N` or `--parallel=N` (N at most the limit); `npm -ws` and `yarn workspaces foreach` without `-p` are serial and pass; `bun --filter` with several packages, or `bun run --workspaces`, needs `--sequential` |
+| A runner below, also through `npx`, `bunx`, `pnpm exec`/`dlx`, `yarn exec`/`dlx`, `npm exec`, `bun x`, `uv run`, `uvx`, `poetry run`, `pipenv run`, `pipx run`, `hatch run`, `pdm run`, `bundle exec`, `cross-env`, `dotenv`, `env-cmd`, `python -m`, `node <runner bin>`, `xargs` | checked against the table |
 | `xargs -P N` or GNU `parallel` starting a runner or a project script | refused with more than the limit at once (`parallel` needs `-j N`) |
 | A runner started from inline code: `node -e`/`--eval`/`-p`, `bun -e`, `deno eval`, `python -c`, `ruby -e` calling a runner's API (`require`, `import`, `from`, a subpath such as `jest-cli/bin/jest`), or a runner command in one of its strings (`execSync('npx jest')`) | always refused |
 

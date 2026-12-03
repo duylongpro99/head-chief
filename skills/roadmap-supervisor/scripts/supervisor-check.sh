@@ -171,6 +171,8 @@ boot_time() {
 sandbox_check() {
   python3 -I - "$HERE" "${SUPERVISOR_CHECK_HOME:-$HOME}" "$@" <<'PY'
 import fnmatch, json, os, re, sys
+# A bug or odd settings exit 3: preflight prints "sandbox check skipped", never a bare FAIL.
+sys.excepthook = lambda *_: os._exit(3)
 skill, home, proj, progs = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 def load(path):
     try:
@@ -284,8 +286,24 @@ cmd_preflight() {
   [ -n "$ms" ] || { echo "FAIL: managed-session skill not installed (no executable scripts/create-session.sh and stop-session.sh under \$MANAGED_SESSION_DIR, $proj/.claude/skills, ~/.claude/skills or ~/.agents/skills)"; fails=1; }
   # The program of the test command, past VAR=value prefixes, as worker sessions would run it.
   if [ -n "$test" ]; then
-    for prog in $test; do case "$prog" in *=*) continue ;; esac; break; done
-    prog="$(command -v "$prog" 2>/dev/null)" && [ -n "$prog" ] && case "$prog" in /*) progs+=("$prog") ;; esac
+    # Skip `cd <dir> &&`, VAR=value, env, nice, nohup and `timeout <n>`; never expand a glob.
+    local skip="" w
+    set -f
+    prog=""
+    for w in $test; do
+      if [ -n "$skip" ]; then skip=""; continue; fi
+      case "$w" in
+        cd|timeout|gtimeout) skip=1 ;;
+        "&&"|";"|env|nice|nohup|*=*|-*) ;;
+        *) prog="$w"; break ;;
+      esac
+    done
+    set +f
+    if [ -n "$prog" ] && prog="$(command -v "$prog" 2>/dev/null)" && case "$prog" in /*) true ;; *) false ;; esac; then
+      progs+=("$prog")
+    else
+      echo "WARN: could not resolve the test command's program; check it can run under the project sandbox by hand"
+    fi
   fi
   sandbox_check "$proj" ${progs[@]+"${progs[@]}"}
   case "$?" in
@@ -363,7 +381,7 @@ cmd_resume() {
   # A restart since the last resume: a resumed worker re-runs the command it was running.
   if boot="$(boot_time)" && [ -d "$CHECK" ]; then
     # Boot times read a little apart (Linux btime, a clock step) are the same boot.
-    if [ -f "$CHECK/boot-time" ] && ! awk -v a="$(cat "$CHECK/boot-time")" -v b="$boot" 'BEGIN { d = a - b; exit !(d <= 60 && d >= -60) }'; then
+    if [ -f "$CHECK/boot-time" ] && num "$(cat "$CHECK/boot-time")" > /dev/null && ! awk -v a="$(cat "$CHECK/boot-time")" -v b="$boot" 'BEGIN { d = a - b; exit !(d <= 60 && d >= -60) }'; then
       echo "machine: restarted since the last resume"
       add_do "The machine restarted since the last wake-up. Before telling any session to continue, check this load line is not HIGH, and tell each worker not to re-run the test or heavy command it was running until you confirm it is safe."
     fi

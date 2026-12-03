@@ -90,9 +90,30 @@ refused 'parallel pytest ::: a b c' '-j 1'
 refused 'bundle exec parallel_test spec' '-n 2'
 refused 'sudo npx jest src' '--runInBand'
 
+# --- bypasses found in the PR review: glued punctuation, continuations, backticks, wrappers
+refused $'cd svc && \\\nnpx jest src' '--runInBand'
+refused $'cd svc &&\nnpx jest src' '--runInBand'
+refused '(cd svc)&&npx jest src' '--runInBand'
+refused 'echo $(date)&&npx jest src' '--runInBand'
+refused 'true;(npx jest src)' '--runInBand'
+refused 'cd svc&&(npx jest src)' '--runInBand'
+refused 'diff <(npx jest src) x' '--runInBand'
+refused 'echo `npx jest src`' '--runInBand'
+refused 'npx cross-env CI=1 jest src' '--runInBand'
+refused 'npx dotenv -e .env -- jest src' '--runInBand'
+refused 'env-cmd jest src' '--runInBand'
+refused "env -S 'npx jest src'" '--runInBand'
+refused 'setsid npx jest src' '--runInBand'
+refused 'watch -n 5 npx jest src' '--runInBand'
+
 # --- workspace fan-out
 refused 'pnpm -r test' '--workspace-concurrency'
 refused 'pnpm -r lint' '--workspace-concurrency'
+refused 'pnpm recursive test' '--workspace-concurrency'
+refused 'yarn workspaces foreach -pA run test' '--jobs'
+refused 'yarn workspaces foreach -Apt run test' '--jobs'
+refused "bun --filter '*' test" '--sequential'
+refused 'bun run --workspaces test' '--sequential'
 refused 'pnpm --filter "web..." test' '--workspace-concurrency'
 refused 'turbo run test --filter="./apps/*"' '--concurrency'
 refused 'pnpm --filter "./packages/**" test' '--workspace-concurrency'
@@ -122,6 +143,12 @@ passes 'turbo run test --concurrency=2'
 passes 'nx run-many -t test --parallel=2'
 passes 'lerna run test --concurrency 1'
 passes 'npm -ws test'
+passes "bun run --filter '*' --sequential test"
+passes 'bun run --filter web test'
+passes 'npx cross-env CI=1 jest -i src'
+passes "bash /abs/heavy-run.sh -c 'npx jest'"
+passes "sh ./scripts/heavy-run.sh -c 'go test ./...'"
+passes "git commit -m 'run \`npx jest\` later'"
 passes 'pnpm -F web lint'
 passes 'pnpm --filter web exec tsc --noEmit'
 passes 'turbo run lint --filter=web'

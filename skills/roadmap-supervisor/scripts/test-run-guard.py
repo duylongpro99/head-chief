@@ -101,7 +101,8 @@ def segments(tokens):
         if skip:
             skip = False
             continue
-        if t in SEPARATORS:
+        # shlex glues neighbouring punctuation together: "&&\n", ")&&", ";(", "<(".
+        if t in SEPARATORS or (t and set(t) <= set(";&|()\n")) or t.startswith(("<(", ">(")):
             out.append(seg)
             seg = []
         elif set(t) <= set("<>&") and ("<" in t or ">" in t):
@@ -121,6 +122,9 @@ def strip_prefixes(seg):
             i += 1
         elif name == "env":
             i += 1
+            for j in range(i, len(seg) - 1):
+                if seg[j] in ("-S", "--split-string"):
+                    check_command(seg[j + 1], 1)
             while i < len(seg) and seg[i].startswith("-"):
                 i += 2 if seg[i] in ("-u", "--unset", "-C", "--chdir", "-S") else 1
         elif name in ("timeout", "gtimeout"):
@@ -134,7 +138,11 @@ def strip_prefixes(seg):
                 i += 2
             elif i < len(seg) and re.match(r"^-\d+$", seg[i]):
                 i += 1
-        elif name in ("time", "caffeinate", "sudo", "stdbuf", "ionice"):
+        elif name == "watch":
+            i += 1
+            while i < len(seg) and seg[i].startswith("-"):
+                i += 2 if seg[i] in ("-n", "--interval", "-d") and not seg[i].startswith("--differences") else 1
+        elif name in ("time", "caffeinate", "sudo", "stdbuf", "ionice", "setsid"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
@@ -284,6 +292,23 @@ def unwrap(prog, args):
         rest = args[1:] if prog == "pipx" and args[:1] == ["run"] else args
         i = positional(rest, LAUNCH_OPTS[prog])
         return rest[i:] if i is not None else []
+    if prog in ("cross-env", "cross-env-shell", "dotenv", "env-cmd"):
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                i += 1
+                break
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", a):
+                i += 1
+            elif a.startswith("-"):
+                i += 2 if a in ("-e", "-f", "--file", "-v", "-p", "-c", "--environments", "-r", "--rc-file") else 1
+            else:
+                break
+        if prog == "cross-env-shell" and i < len(args):
+            check_command(" ".join(args[i:]), 1)
+            return []
+        return args[i:]
     if prog == "bundle":
         return args[1:] if args[:1] == ["exec"] else None
     if prog in ("uv", "poetry", "pipenv", "pdm", "hatch"):
@@ -329,16 +354,21 @@ def package_manager(prog, args):
     sub, rest = args[i], args[i + 1:]
     filters = values(args, ["--filter-prod", "--filter", "-F"])
     several = len(filters) > 1 or any(re.search(r"[*{}\[]|\.\.\.|\^", f) for f in filters)
-    if prog == "pnpm" and (any(a in ("-r", "--recursive") for a in args) or several) and sub not in PM_BUILTIN:
+    if prog == "pnpm" and sub == "recursive":
+        sub, rest = (rest[0], rest[1:]) if rest else ("", [])
+        check_fanout("pnpm recursive", args, "--workspace-concurrency")
+    elif prog == "pnpm" and (any(a in ("-r", "--recursive") for a in args) or several) and sub not in PM_BUILTIN:
         check_fanout("pnpm -r/--filter", args, "--workspace-concurrency")
     if prog == "yarn" and sub == "workspaces" and rest[:1] == ["foreach"]:
         opts = rest[1:]
-        if any(a in ("-p", "--parallel") for a in opts):
+        if any(a == "--parallel" or re.match(r"^-[a-zA-Z]*p[a-zA-Z]*$", a) for a in opts):
             check_fanout("yarn workspaces foreach -p", opts, ["--jobs", "-j"], forbid=())
         j = positional(opts, ("-j", "--jobs", "--from", "--include", "--exclude", "--since"))
         return ["yarn"] + opts[j:] if j is not None else []
     if prog == "yarn" and sub == "workspace":
         return ["yarn"] + rest[1:]
+    if prog == "bun" and (several or "--workspaces" in args) and "--sequential" not in args:
+        raise Refuse("bun --filter/--workspaces runs the scripts of several packages at once. Add --sequential")
     if prog == "bun" and sub == "test":
         check_runner("bun test", rest)
         return []
@@ -403,10 +433,14 @@ def check_segment(seg, depth):
     if prog == "heavy-run.sh":
         return
     if prog in SHELLS:
-        for i, a in enumerate(args[:-1]):
-            if re.match(r"^-[a-z]*c[a-z]*$", a):
-                check_command(args[i + 1], depth + 1)
-                return
+        # `bash -lc '<cmd>'` runs <cmd>; `bash heavy-run.sh -c '...'` runs a script, whose own -c is not bash's.
+        opts = []
+        for a in args:
+            if not a.startswith("-") or a == "-":
+                break
+            opts.append(a)
+        if any(re.match(r"^-[a-z]*c[a-z]*$", o) for o in opts) and len(args) > len(opts):
+            check_command(args[len(opts)], depth + 1)
         return
     if prog == "eval":
         check_command(" ".join(args), depth + 1)
@@ -458,6 +492,11 @@ def split_heredocs(text):
 
 def check_command(text, depth=0):
     text, bodies = split_heredocs(text)
+    text = text.replace("\\\n", " ")  # a line continuation joins the lines
+    # Backtick substitutions run, except inside single quotes.
+    for span in re.findall(r"`([^`]*)`", re.sub(r"'[^']*'", "''", text)):
+        if depth < 6:
+            check_command(span, depth + 1)
     for line, body in bodies:  # code or commands fed on stdin: `python3 - <<PY`, `bash <<EOF`
         if INTERPRETERS.search(line.split("<<")[0]) and INLINE_API.search(body):
             raise Refuse("a test runner is started through inline code fed on stdin, which skips the project's test "

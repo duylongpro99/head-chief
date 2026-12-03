@@ -236,6 +236,9 @@ SUPERVISOR_CHECK_BOOTTIME=1000 "$CHECK" resume "$D" > /dev/null 2>&1
 OUT="$(SUPERVISOR_CHECK_BOOTTIME=1040 "$CHECK" resume "$D" 2>&1)"; out0="$OUT"   # a drift of seconds is the same boot
 OUT="$(SUPERVISOR_CHECK_BOOTTIME=2000 "$CHECK" resume "$D" 2>&1)"; out1="$OUT"
 printf '%s' "$out0" | grep -q 'restarted' && out1="drift counted as a restart: $out0"
+printf 'garbled\n' > "$D/.check/boot-time"
+OUT="$(SUPERVISOR_CHECK_BOOTTIME=2000 "$CHECK" resume "$D" 2>&1)"
+printf '%s' "$OUT" | grep -q 'restarted' && out1="a garbled stored boot time counted as a restart: $OUT"
 OUT="$(SUPERVISOR_CHECK_BOOTTIME=2000 "$CHECK" resume "$D" 2>&1)"
 if printf '%s' "$out1" | grep -qF "machine: restarted since the last resume" \
   && printf '%s' "$out1" | grep -qE "^  [0-9]+\. The machine restarted since the last wake-up\. Before telling any session to continue" \
@@ -414,7 +417,7 @@ else fail "$name (and reads Read() deny rules)" "additionalDirectories: rc=$rc1 
 printf '{"sandbox":{"enabled":true,"filesystem":{"denyRead":["~/"]}}}\n' > "$SP/.claude/settings.json"
 
 total=$((total + 1)); name="preflight fails when the test command's program is under a denied folder"
-spf --test 'NODE_OPTIONS=--max-old-space-size=1024 fakerunner test'; out1="$OUT"; rc1=$RC
+spf --test 'cd app && timeout 600 NODE_OPTIONS=--max-old-space-size=1024 fakerunner test -- "src/*"'; out1="$OUT"; rc1=$RC
 printf '{"sandbox":{"enabled":false,"filesystem":{"denyRead":["~/"]}}}\n' > "$SP/.claude/settings.local.json"
 spf --test 'fakerunner test'
 if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -qF "cannot read the test command's program $SH/tools/bin/fakerunner" \
