@@ -1,2 +1,0 @@
-Phase 3 xong: 8 PR phần 2–9 đã mở (#17–#24), CI xanh cả 8, get_post khớp, commit a706e4c trên main (không push). create_post 1 lần/phần, 0 retry, không sửa bản nháp. prs.md cập nhật, phase-03 status done, plan.md phase 3 Done. git show --stat HEAD chỉ 3 đường dẫn. Báo cáo: plans/reports/cook-261129-1650-rs-blog-parts-2-to-9-prs.md
-Status: DONE

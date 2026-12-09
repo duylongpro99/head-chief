@@ -1,2 +1,0 @@
-rs-blog-p03-cook closing report: drafts 2–9 committed on main at e1e22c5 (no push); 0 PRs opened, blocked on series not on cris_blog main. create_post refused part 2: series "roadmap-supervisor" chưa có trên main. Parts 3–9 not attempted. Privacy grep empty, secret-scan no hit on all 8. Phase 3 left in progress. Report: plans/reports/cook-261129-1640-rs-blog-parts-2-to-9.md
-Status: BLOCKED

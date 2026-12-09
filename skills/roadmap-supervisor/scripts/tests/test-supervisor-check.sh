@@ -66,6 +66,22 @@ if [ -f "$D/.check/conf" ] && grep -q 'operator-notes.txt' "$D/.check/status-bas
   && [ "$(cat "$D/.check/verified-head")" = "$(g rev-parse main)" ]; then ok "setup writes conf, baseline and verified head"
 else fail "setup writes conf, baseline and verified head"; fi
 
+total=$((total + 1)); new_repo ignore
+mkdir -p "$D/.pending-state/notified" "$D/briefs" "$D/reports" "$D/questions"
+touch "$D/.pending-state/notified/D1" "$D/ledger.path" "$D/accepted.tsv" "$D/permission-suggestions.json" \
+  "$D/reports/p01-cook.txt" "$D/questions/q.txt" "$D/state.md" "$D/sessions.md" "$D/briefs/p01-cook.md"
+shown="$(g status --porcelain --untracked-files=all -- plans)"
+if printf '%s' "$shown" | grep -q 'x-supervisor/state.md' && printf '%s' "$shown" | grep -q 'briefs/p01-cook.md' \
+  && printf '%s' "$shown" | grep -q 'x-supervisor/.gitignore' \
+  && ! printf '%s' "$shown" | grep -qE '\.check/|\.pending-state/|ledger\.path|accepted\.tsv|permission-suggestions|reports/|questions/'
+then ok "setup ignores the run state but leaves the Markdown records committable"
+else fail "setup ignores the run state but leaves the Markdown records committable" "$shown"; fi
+
+total=$((total + 1)); new_repo ownignore
+printf 'custom\n' > "$D/.gitignore"; "$CHECK" setup "$D" --repo "$R" --main main > /dev/null
+if [ "$(cat "$D/.gitignore")" = "custom" ]; then ok "setup keeps a .gitignore the run folder already has"
+else fail "setup keeps a .gitignore the run folder already has"; fi
+
 total=$((total + 1)); new_repo keep
 before="$(cat "$D/.check/verified-head")"; echo x > "$R/later.txt"; g add later.txt; g commit -q -m "chore: later"
 "$CHECK" setup "$D" --repo "$R" --main main > /dev/null

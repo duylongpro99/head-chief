@@ -1,0 +1,11 @@
+# Written by roadmap-supervisor setup: this machine's run state, never committed.
+# The Markdown records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) stay.
+.check/
+.pending-state/
+ledger.path
+accepted.tsv
+permission-suggestions.json
+questions/
+ideas/
+actions/
+reports/
