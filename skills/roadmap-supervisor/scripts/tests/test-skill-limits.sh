@@ -39,6 +39,20 @@ check "SKILL.md has no numbered Finish list of its own" $? "\"Stopping and clean
 step2="$(awk '/^## On each wake-up or message/ { on = 1; next } on && /^## / { exit } on && /^2\. / { s = 1 } on && s && /^3\. / { exit } on && s' "$SKILL/references/monitoring-loop.md")"
 printf '%s\n' "$step2" | grep -q 'operator-ideas\.md'; check "the wake-up steps send an operator idea to its reference" $? "step 2 of \"On each wake-up or message\" in references/monitoring-loop.md does not name operator-ideas.md"
 
+# Envoy workers: one reference holds the whole procedure; the other files only point to it.
+grep -q 'references/envoy-workers\.md' "$SKILL/SKILL.md"; check "SKILL.md points to the envoy reference" $?
+
+envoy_brief="$(awk '/^### Envoy session/ { on = 1; next } on && /^## / { exit } on' "$SKILL/references/brief-template.md")"
+printf '%s\n' "$envoy_brief" | grep -q 'result\.md' && printf '%s\n' "$envoy_brief" | grep -q 'herdr'
+check "the envoy brief writes result.md and forbids herdr" $? "the \"Envoy session\" block of references/brief-template.md lacks result.md or the herdr ban"
+
+printf '%s\n' "$step2" | grep -q 'envoy-workers\.md'; check "the wake-up steps send a waiter exit to the envoy reference" $? "step 2 of \"On each wake-up or message\" in references/monitoring-loop.md does not name envoy-workers.md"
+
+waiter="$(awk '/^## When the waiter exits/ { on = 1; next } on && /^## / { exit } on' "$SKILL/references/envoy-workers.md")"
+missing=""
+for c in 0 4 5 7 10; do printf '%s\n' "$waiter" | grep -q "^| $c |" || missing="$missing $c"; done
+[ -z "$missing" ]; check "the envoy reference has every waiter exit code" $? "no row for exit code(s):$missing"
+
 # Disjoint files do not mean spare CPU: the rule sits where sessions are started and where a worker runs its checks.
 awk '/^Checks$/ { on = 1; next } /^Rules$/ { on = 0 } on' "$SKILL/references/brief-template.md" | grep -q 'heavy-run\.sh'
 check "the brief template runs the full suite through heavy-run.sh" $? "no heavy-run.sh between Checks and Rules in references/brief-template.md"

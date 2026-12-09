@@ -94,6 +94,22 @@ herdr agent prompt <pane> "/<skill> Read the brief at <abs-path> and follow it e
 # follow "Dispatch did not start" in monitoring-loop.md
 ```
 
+### Envoy session
+
+An envoy (`references/envoy-workers.md`) has no SendMessage. In its brief:
+
+- Replace the rule "Do not wait on interactive questions. Send them … with SendMessage" with:
+  "Do not wait on interactive questions. Write the question with your recommendation to
+  `<run>/result.md`, last line `Status: NEEDS_CONTEXT`, and end your turn."
+- Replace "When done, send <supervisor-name> (SendMessage) a report …" with: "When done,
+  write a report of at most about 25 lines to `<run>/result.md` (<what to include, as
+  above>), overwriting the whole file each time, with the `Status:` line last. Then reply in
+  this pane with that file's path only."
+- Add to Rules: "Run no `herdr` command and never type into another pane." Add
+  `<run>/result.md` to the write scope.
+
+Dispatch an envoy as "Dispatch" in `references/envoy-workers.md` says.
+
 ## Real briefs this template was checked against
 
 Excerpts from the design-kit supervision. Each shows a role-specific part of the template.

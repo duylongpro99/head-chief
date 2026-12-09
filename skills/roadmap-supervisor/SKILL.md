@@ -18,7 +18,7 @@ The quality bar has two parts:
 - Nothing it started is left running.
 
 In this file, `<dir>` is the supervisor folder, and `pending-watch.sh`, `supervisor-check.sh`,
-`heavy-run.sh`, `create-session.sh` and `stop-session.sh` mean the absolute paths recorded in `<dir>/state.md`.
+`heavy-run.sh`, `envoy-session.sh`, `create-session.sh` and `stop-session.sh` mean the absolute paths recorded in `<dir>/state.md`.
 
 ## Done when
 
@@ -30,7 +30,7 @@ In this file, `<dir>` is the supervisor folder, and `pending-watch.sh`, `supervi
 
 ## Sessions are started by `managed-session`
 
-Start every session with `create-session.sh`, run from the session directory (see "Briefs and dispatch"), and stop it with `stop-session.sh <pane-id>`. Read its SKILL.md; do not hand-roll `herdr` launches.
+Start every session with `create-session.sh`, run from the session directory (see "Briefs and dispatch"), and stop it with `stop-session.sh <pane-id>`. Read its SKILL.md; do not hand-roll `herdr` launches. A session whose tier is `<kind>:<model>` is an envoy: open, dispatch, wait for and stop it as `references/envoy-workers.md` says.
 
 ## Resume: every wake-up, compaction or restart
 
@@ -110,7 +110,7 @@ If the role's skill is not installed (recorded in `state.md` Decisions), leave o
 
 ## Monitoring and reports
 
-- A session's SendMessage is the primary signal. `ScheduleWakeup` is only the fallback. Cadences, the verification table and the stop rules are in `references/monitoring-loop.md`.
+- A session's SendMessage is the primary signal; for an envoy, the exit of its `envoy-session.sh wait`. `ScheduleWakeup` is only the fallback. Cadences, the verification table and the stop rules are in `references/monitoring-loop.md`.
 - When a report arrives:
   1. Save the report text to `<dir>/reports/<session>.txt` with the Write tool, then run `supervisor-check.sh accept <dir> <item> <sha> ... --report <that file>` as "Verify before accepting" in `references/monitoring-loop.md` says. It prints the lines the report cites: compare them with the report's claims. An item is done only after `supervisor-check.sh confirm <dir> <item>`, which you run once the checks pass and the cited lines match. On FAIL the report goes back once with the exact discrepancy. Read-only checks are in scope; changing code is not.
   2. Answer questions with a decision. Decide technical questions yourself, and add each decision to `state.md` Decisions.
@@ -159,10 +159,12 @@ running; Finish is the one numbered cleanup list, from stopping the loop to the 
 - `references/operator-gate.md`: read in full during Start, and on Resume when its text is not in this conversation. It holds how to ask the operator, operator actions, secrets and answer handling.
 - `references/operator-ideas.md`: read before handling an operator chat message that is not an answer (a question, an idea, a change, a request for advice), when its text is not in this conversation. It holds the one-turn triage and the operator-led `-advise` session.
 - `references/brief-template.md`: read before writing a brief, when its text is not in this conversation. It holds the template and excerpts of real plan, cook, review and debug briefs.
+- `references/envoy-workers.md`: read before opening the first envoy session, and on Resume when its text is not in this conversation.
 - `references/permission-suggestions.md`: when and how to run `scripts/permission-suggest.py` and apply the answer.
 - `references/test-run-guard.md`: the operator's hook that refuses a test run without a worker limit; read when preflight warns it is missing.
 - `references/pending-decisions-format.md`: read before the first `pending-watch.sh add`, or on output you do not recognise.
 - `scripts/supervisor-check.sh`: `preflight`, `setup`, `resume`, `accept`, `confirm`, `accepted`; run it with no arguments for its usage.
+- `scripts/envoy-session.sh`: `kinds`, `start`, `send`, `wait`, `stop` for envoy sessions; run it with no arguments for its usage.
 - `scripts/heavy-run.sh`: the machine-wide lock that makes heavy commands take turns; workers and `accept` run the full test suite through it. Run it with no arguments for its usage.
 - Changing this skill after a mistake: follow `docs/roadmap-supervisor-lessons.md` in the head-chief repository first.
 - `scripts/pending-watch.sh`: the no-model watcher, the only writer of the ledger and of `operator-actions.md`; run it with `--help`. `scripts/secret-scan.sh`: the secret check behind `accept`, `add` and `action-add`.
