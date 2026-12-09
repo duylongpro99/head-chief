@@ -491,11 +491,26 @@ sleep 0.3; run "$CHECK" resume "$D"; kill "$wpid" 2>/dev/null; wait "$wpid" 2>/d
 if ! has "has no waiter" && has "m2-cook"; then ok "$name"
 else fail "$name" "$OUT"; fi
 
-total=$((total + 1)); name="resume asks for no waiter when the envoy's turn ended, and for one only after the operator action when it was blocked"
-envoy_json '"2026-12-09T14:00:00Z"' '"2026-12-09T14:20:00Z"' done; run "$CHECK" resume "$D"; out1="$OUT"
+total=$((total + 1)); name="resume asks for the brief when the envoy only answered the READY test"
+envoy_json '"2026-12-09T14:00:00Z"' '"2026-12-09T14:00:30Z"' done; run "$CHECK" resume "$D"
+if has "never sent its brief: write the brief and dispatch it" && ! has "has no waiter" && ! has "no turn outstanding"; then ok "$name"
+else fail "$name" "$OUT"; fi
+
+total=$((total + 1)); name="resume asks for a waiter when the envoy's turn ended and its report is not in reports/ yet"
+touch "$ERUN/line-sent"; run "$CHECK" resume "$D"; out1="$OUT"
+mkdir -p "$D/reports"; printf 'old\n' > "$D/reports/m3-cook.txt"; touch -t 202001010000 "$D/reports/m3-cook.txt"
+run "$CHECK" resume "$D"
+if printf '%s' "$out1" | grep -q "Envoy m3-cook ended its turn and its report is not in reports/ yet: if this wake-up is its waiter exiting" \
+  && printf '%s' "$out1" | grep -q "otherwise start .*wait $ERUN with run_in_background" \
+  && has "Envoy m3-cook ended its turn and its report is not in reports/ yet"; then ok "$name"
+else fail "$name" "$out1
+$OUT"; fi
+
+total=$((total + 1)); name="resume asks for no waiter once the report was copied, and for one only after the operator action when it was blocked"
+touch "$ERUN/line-sent"; sleep 1; cp "$ERUN/run.json" "$D/reports/m3-cook.txt"; run "$CHECK" resume "$D"; out1="$OUT"
 envoy_json '"2026-12-09T14:00:00Z"' null blocked; run "$CHECK" resume "$D"
 if ! has "has no waiter" && has "is an envoy last seen at a sign-in, trust or approval screen: if its A<n> is still open" \
-  && ! printf '%s' "$out1" | grep -q "has no waiter" && printf '%s' "$out1" | grep -q "envoy m3-cook: no turn outstanding"; then ok "$name"
+  && ! printf '%s' "$out1" | grep -q "with run_in_background" && printf '%s' "$out1" | grep -q "envoy m3-cook: no turn outstanding; its last report is copied to"; then ok "$name"
 else fail "$name" "$out1
 $OUT"; fi
 

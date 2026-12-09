@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # stub bodies and check expressions are single-quoted on purpose
 # Tests for envoy-session.sh with a stub envoy-peer folder (ENVOY_PEER_DIR) and a stub
 # `herdr` on PATH. Each stub script appends its arguments to $ROOT/calls.log and exits with
 # the next code queued in $ROOT/codes/<script> (one code per line; 0 when the queue is empty).
@@ -36,6 +37,7 @@ stub prompt-wait.sh 'case "$*" in *--text*) [ ! -e "$STUB_ROOT/pw-sends" ] || pr
 m="$(cat "$STUB_ROOT/pw-msg" 2>/dev/null)"; [ -z "$m" ] || echo "$m"
 case "$rc" in 0) case "$*" in *result.md*) echo "Status: DONE" ;; esac ;; esac'
 stub cleanup.sh 'echo "cleaned: $2"'
+stub run-state.sh 'echo "$4=$5"'
 cat > "$ROOT/bin/herdr" <<'STUB'
 #!/usr/bin/env bash
 echo "herdr $*" >> "$STUB_ROOT/calls.log"
@@ -69,7 +71,7 @@ check "start opens a tab run in the current folder, labels the pane and prints r
    && printf "%s" "$OUT" | grep -qx "run=$RUN" && printf "%s" "$OUT" | grep -qx "pane=W:p9" \
    && calls herdr | grep -qF "herdr pane rename W:p9 m3-cook" \
    && calls prompt-wait.sh | grep -qF "[--expect] [$RUN/smoke.txt] [--match] [^READY\$]" \
-   && [ "$(cat "$RUN/session-name")" = m3-cook ]'
+   && [ "$(cat "$RUN/session-name")" = m3-cook ] && [ "$(cat "$RUN/turn-limit-min")" = 480 ]'
 
 reset; queue start.sh 4; run "$ES" start m3-cook --kind codex
 check "start prints run= before start.sh fails with 4, labels the blocked pane, and returns 4" \
@@ -91,14 +93,31 @@ check "start --run resumes at start.sh, keeps the label, and waits for a READY p
    && calls prompt-wait.sh | tail -1 | grep -vqF -- "[--text]"'
 
 # A send that goes out records prompted_at; the stub does that when $ROOT/pw-sends exists.
-for code in 0 3 4 7; do
+for code in 0 3 4 5 7 10; do
   reset; mkdir -p "$RUN"; echo '{}' > "$RUN/run.json"; queue prompt-wait.sh "$code"; touch "$ROOT/pw-sends"
   echo "still running: pane W:p9; call prompt-wait.sh again without --text" > "$ROOT/pw-msg"
   run "$ES" send "$RUN" "Read the brief at /x/brief.md"
   check "send prints only sent and exits 0 when the line went out (prompt-wait exit $code)" \
     '[ "$RC" -eq 0 ] && [ "$OUT" = sent ] \
-     && calls prompt-wait.sh | grep -qF "[--text] [Read the brief at /x/brief.md] [--wait-ms] [15000] [--expect] [$RUN/result.md]"'
+     && calls prompt-wait.sh | grep -qF "[--no-read] [--text] [Read the brief at /x/brief.md] [--wait-ms] [15000] [--expect] [$RUN/result.md]" \
+     && [ -e "$RUN/line-sent" ]'
 done
+
+reset; mkdir -p "$RUN"; echo '{}' > "$RUN/run.json"; queue prompt-wait.sh 6; touch "$ROOT/pw-sends"
+echo "stalled: did not start" > "$ROOT/pw-msg"
+run "$ES" send "$RUN" "Read /x/a.md"
+check "send keeps exit 6 when the line was typed but never started" '[ "$RC" -eq 6 ] && [ ! -e "$RUN/line-sent" ] && ! printf "%s" "$OUT" | grep -qx sent'
+
+# The time limit counts from the READY prompt: send moves it so the next line gets the whole
+# per-turn limit, also after a night waiting for the operator.
+reset; mkdir -p "$RUN"; echo 120 > "$RUN/turn-limit-min"
+printf '{"dispatched_at":"%s","envoy":{}}\n' "$(date -u -v-10H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '10 hours ago' +%Y-%m-%dT%H:%M:%SZ)" > "$RUN/run.json"
+run "$ES" send "$RUN" "Read /x/answer.md"
+check "send extends the time limit to the minutes already used plus the per-turn limit, before sending" \
+  'calls run-state.sh | grep -qE "^run-state.sh \[--run\] \[$RUN\] \[set\] \[timeout_minutes\] \[72[01]\]$" \
+   && [ "$(grep -n "" "$ROOT/calls.log" | grep -m1 -E "run-state|prompt-wait" | grep -c run-state)" = 1 ]'
+reset; mkdir -p "$RUN"; echo '{}' > "$RUN/run.json"; run "$ES" send "$RUN" "Read /x/a.md"
+check "send leaves the limit alone before the first prompt" '! calls run-state.sh'
 
 for code in 3 4 8 6 10; do
   reset; mkdir -p "$RUN"; echo '{}' > "$RUN/run.json"; queue prompt-wait.sh "$code"
@@ -130,7 +149,7 @@ check "wait exits 7 when result.md is older than the line sent" '[ "$RC" -eq 7 ]
 printf 'no status\n' > "$RUN/result.md"; TZ=UTC touch -t 202612091430 "$RUN/result.md"; run "$ES" wait "$RUN"
 check "wait exits 7 when result.md has no Status line" '[ "$RC" -eq 7 ] && printf "%s" "$OUT" | grep -q "^no-match:"'
 reset; mkdir -p "$RUN"; echo '{}' > "$RUN/run.json"; queue prompt-wait.sh 3 3 0; run "$ES" wait "$RUN"
-check "wait never passes --text" '! calls prompt-wait.sh | grep -qF -- "[--text]" && calls prompt-wait.sh | grep -qF "[--expect] [$RUN/result.md]"'
+check "wait never passes --text and never reads the pane" '! calls prompt-wait.sh | grep -qF -- "[--text]" && calls prompt-wait.sh | grep -qF "[--no-read] [--expect] [$RUN/result.md]"'
 
 reset; mkdir -p "$RUN"; echo '{}' > "$RUN/run.json"; queue cleanup.sh 9
 run "$ES" stop "$RUN"

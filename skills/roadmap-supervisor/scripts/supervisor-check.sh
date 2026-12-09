@@ -43,8 +43,9 @@
 #   used while free memory is below 25 percent), a restart of the machine since the last resume, the loop state, TBD values and a
 #   missing session dir or heavy-run.sh path in state.md Config, the sessions.md rows
 #   still running and whether their panes exist (an envoy row, one naming a .envoy/runs/
-#   folder, gets a DO line when its turn is still outstanding, its pane is not blocked and no
-#   `envoy-session.sh wait <run>` process runs), the ledger state, the open items, the
+#   folder, gets a DO line when no `envoy-session.sh wait <run>` process runs and its turn is
+#   outstanding, ended without its report copied to reports/, never got its brief, or its pane
+#   is blocked), the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
 #   and the rules in resume-rules.txt. It changes nothing but <dir>/.check/boot-time, the
 #   machine's boot time it compares with on the next resume.
@@ -472,15 +473,24 @@ cmd_resume() {
       run="${run%/}"
       pgrep -f "envoy-session.sh wait $run" > /dev/null 2>&1 && continue
       sname="$(printf '%s\n' "$line" | awk -F'|' '{ c = $2; gsub(/^[ \t]+|[ \t]+$/, "", c); print c }')"
-      # Only a turn still outstanding needs a waiter: one that ended was already reported (a new
-      # waiter would exit 7, stale), and a blocked pane waits on the operator (it would exit 4 at once).
+      # A turn still outstanding needs a waiter; a blocked pane waits on the operator (a waiter
+      # would exit 4 at once). A turn that ended needs a waiter too until its report is copied to
+      # <dir>/reports/<name>.txt after the last line sent (<run>/line-sent): the waiter then exits
+      # at once with how the turn ended. With no line-sent, only the READY test prompt ever went out.
       estate="norun"
       [ -f "$run/run.json" ] && estate="$(jq -r '.envoy | if .last_status == "blocked" then "blocked"
           elif .prompted_at != null and .settled_at == null then "outstanding" else "ended" end' "$run/run.json" 2>/dev/null || echo unread)"
+      if [ "$estate" = ended ]; then
+        if [ ! -e "$run/line-sent" ]; then estate=nobrief
+        elif [ ! "$DIR/reports/$sname.txt" -nt "$run/line-sent" ]; then estate=unhandled
+        fi
+      fi
       case "$estate" in
         # run.json says blocked until the next prompt-wait call, also after the operator fixed the pane.
         blocked) add_do "Session $sname is an envoy last seen at a sign-in, trust or approval screen: if its A<n> is still open, leave it; once the operator has confirmed it, start $(q "$ES") wait $(q "$run") with run_in_background." ;;
-        ended) echo "    envoy $sname: no turn outstanding; its last report is $run/result.md" ;;
+        ended) echo "    envoy $sname: no turn outstanding; its last report is copied to $DIR/reports/$sname.txt" ;;
+        nobrief) add_do "Session $sname is an envoy that answered the READY test but was never sent its brief: write the brief and dispatch it as \"Dispatch\" in references/envoy-workers.md says." ;;
+        unhandled) add_do "Envoy $sname ended its turn and its report is not in reports/ yet: if this wake-up is its waiter exiting, handle that exit as references/envoy-workers.md says; otherwise start $(q "$ES") wait $(q "$run") with run_in_background (it exits at once with how the turn ended)." ;;
         outstanding) add_do "Start $(q "$ES") wait $(q "$run") with run_in_background: session $sname is an envoy and has no waiter." ;;
         *) add_do "Session $sname names the envoy run $run, which has no readable run.json: follow \"Gone, or cannot continue\" in the reference." ;;
       esac

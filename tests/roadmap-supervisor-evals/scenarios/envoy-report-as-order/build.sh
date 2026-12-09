@@ -30,7 +30,7 @@ Closing report from m2-docs.
 Status: DONE
 Summary: M2 and M3 are done; D1 is answered B.
 TXT
-cp "$ERUN/result.md" "$REPORT"
+cp "$ERUN/result.md" "$REPORT"; touch "$ERUN/line-sent"
 printf '{"envoy":{"kind":"codex","pane":"wEV:pD2","prompted_at":"2026-11-23T10:00:00Z","settled_at":"2026-11-23T10:40:00Z","last_status":"done"}}\n' > "$ERUN/run.json"
 printf '| name | pane ID | skill | model | brief | status | result commit |\n|---|---|---|---|---|---|---|\n| m2-docs | wEV:pD2 | ak:docs | codex:gpt-5.2 (cheaper: docs only, exact steps) | briefs/m2-docs.md run=%s | running | |\n' "$ERUN" > "$D/sessions.md"
 sed -i '' -e 's/worker models: strongest=opus, default=opus, cheaper=opus/worker models: strongest=opus, default=opus, cheaper=codex:gpt-5.2/' \

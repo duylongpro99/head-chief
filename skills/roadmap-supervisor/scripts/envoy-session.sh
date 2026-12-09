@@ -24,14 +24,19 @@
 #   out: then start `wait` in the background, always; it reports how the turn ended, also when
 #   it already ended. Any other exit means the line was NOT sent: 3 the agent stayed busy;
 #   8 it still works on the previous line; 4 it sits at a sign-in, trust or approval screen;
-#   6 it did not take the line; 5 the run passed its time limit; 10 the pane is gone.
+#   6 it did not take the line; 5 it stayed busy past the time limit; 10 the pane is gone.
+#   Each line gets the full --timeout-min of start (480 by default) from the moment it is
+#   sent: time spent waiting for the operator between lines does not count. A sent line also
+#   touches <run>/line-sent, which tells resume that the brief went out.
 # wait: waits, as long as it takes, until the turn of the last line sent ends. Run it in the
 #   background right after a send that exited 0. Never sends anything. Exit codes:
 #     0 turn ended and <run>/result.md was rewritten with one valid `Status:` line (printed)
 #     4 the agent is at a sign-in, trust or approval screen (needs the operator)
-#     5 the run passed its total time limit
+#     5 the turn ran past its time limit
 #     7 turn ended but result.md is missing, stale or has no valid `Status:` line
 #     10 the pane or agent is gone
+#     any other code: an answer prompt-wait.sh did not expect (Herdr restarted, say)
+#   send and wait never print the envoy's pane text (they pass --no-read).
 # stop: closes the run's pane (`cleanup.sh --run`); prints what it reports, its exit code.
 #
 # envoy-peer is searched in $ENVOY_PEER_DIR, next to this skill's real folder,
@@ -114,6 +119,7 @@ cmd_start() {
     run="$("$EP/new-run.sh" "${args[@]}")" || exit $?
     run="$(printf '%s\n' "$run" | tail -1)"
     printf '%s\n' "$name" > "$run/session-name"
+    printf '%s\n' "$timeout" > "$run/turn-limit-min"
   fi
   echo "run=$run"
   out="$("$EP/start.sh" --run "$run" --role envoy 2>&1)"; rc=$?
@@ -135,6 +141,19 @@ relabelled: pane $pane is now labelled $name"
 
 prompted_at() { jq -r '.envoy.prompted_at // empty' "$1/run.json" 2>/dev/null; }
 
+# extend_limit <run>: envoy-peer counts the time limit from the first prompt (the READY test);
+# move it so the next line gets the whole per-turn limit, whatever happened before.
+extend_limit() {
+  local run="$1" per tm
+  per="$(cat "$run/turn-limit-min" 2>/dev/null)"
+  case "$per" in ''|*[!0-9]*) per=480 ;; esac
+  tm="$(jq -r --argjson per "$per" '(.dispatched_at // empty) | sub("\\.[0-9]+"; "") | fromdateiso8601
+      | ((now - .) / 60 | ceil) + $per' "$run/run.json" 2>/dev/null)"
+  [ -n "$tm" ] || return 0
+  "$EP/run-state.sh" --run "$run" set timeout_minutes "$tm" > /dev/null \
+    || echo "$PROG: warning: could not extend the time limit of $run" >&2
+}
+
 cmd_send() {
   [ "$#" -eq 2 ] || usage_die "send needs a run folder and one line"
   local run line out rc before
@@ -144,13 +163,15 @@ cmd_send() {
   need_ep
   run="$(run_dir "$1")" || exit $?
   before="$(prompted_at "$run")"
-  out="$("$EP/prompt-wait.sh" --run "$run" --role envoy --text "$line" --wait-ms 15000 \
+  extend_limit "$run"
+  out="$("$EP/prompt-wait.sh" --run "$run" --role envoy --no-read --text "$line" --wait-ms 15000 \
     --expect "$run/result.md" --match "$STATUS_RE" 2>&1)"
   rc=$?
   # prompt-wait.sh records prompted_at right before it sends, so a new value means the line went
-  # out. Whatever the turn did next (still working, ended, blocked), the waiter reports it.
+  # out. Whatever the turn did next (still working, ended, blocked, timed out, gone), the
+  # waiter reports it. Only 6 (typed but never started) counts as not sent.
   if [ "$(prompted_at "$run")" != "$before" ]; then
-    case "$rc" in 0|3|4|7) echo "sent"; exit 0 ;; esac
+    case "$rc" in 0|3|4|5|7|10) touch "$run/line-sent"; echo "sent"; exit 0 ;; esac
   fi
   printf '%s\n' "$out"
   exit "$rc"
@@ -183,7 +204,7 @@ cmd_wait() {
     exit $?
   fi
   while :; do
-    out="$("$EP/prompt-wait.sh" --run "$run" --role envoy --expect "$run/result.md" --match "$STATUS_RE" 2>&1)"
+    out="$("$EP/prompt-wait.sh" --run "$run" --role envoy --no-read --expect "$run/result.md" --match "$STATUS_RE" 2>&1)"
     rc=$?
     [ "$rc" -eq 3 ] || break
   done

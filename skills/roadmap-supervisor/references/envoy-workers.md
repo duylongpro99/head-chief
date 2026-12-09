@@ -69,7 +69,8 @@ Every `send` in this file is handled the same way:
   - 6 (the line was not taken): read the pane once with
     `herdr pane read <pane> --source recent-unwrapped | tail -n 25`; a sign-in screen is
     handled as 4, anything else as "Gone, or cannot continue".
-  - 5 or 10: "Gone, or cannot continue" in `references/monitoring-loop.md`.
+  - 5 (it stayed busy past the time limit) or 10: "Gone, or cannot continue" in
+    `references/monitoring-loop.md`.
 
 Run `send` only when no waiter of this run is running.
 
@@ -82,9 +83,10 @@ that turn ("On each wake-up or message" in `references/monitoring-loop.md`).
 |---|---|---|
 | 0 | The turn ended and `<run>/result.md` has one valid `Status:` line | A report arrived: "Report" below |
 | 4 | The agent sits at a sign-in, trust or approval screen | Add `A<n>` as in "Open"; write "waiting on A<n>" in the row; when the operator confirms, start the waiter again |
-| 5 | The run passed its total time limit (480 minutes from the `READY` prompt by default) | "Gone, or cannot continue" in `references/monitoring-loop.md` |
+| 5 | The turn ran past its time limit (480 minutes from its `send` by default; waiting for the operator does not count) | "Gone, or cannot continue" in `references/monitoring-loop.md` |
 | 7 | The turn ended but `result.md` is missing, stale or has no valid `Status:` line | If the row does not say "report requested": `send <run> "Write your closing report to <run>/result.md now, in the format your brief gives; overwrite the whole file."` as "Dispatch" says, and write "report requested <date time>" in the row. Otherwise "Gone, or cannot continue" |
 | 10 | The pane or the agent is gone | "Gone, or cannot continue" |
+| Any other | An answer the scripts did not expect (Herdr restarted, say) | Start the waiter again once; if it exits with such a code again, "Gone, or cannot continue" |
 
 A waiter that exits for a row already `stopped` (you stopped it) needs nothing.
 
@@ -138,5 +140,6 @@ limit, time limit): then use a Claude model and record why in Decisions.
 - A `blocked:` line from the waiter names the pane's first label (`envoy <kind> <name>`);
   the pane itself shows `<name>`.
 - After a compaction or restart the waiter is gone: `supervisor-check.sh resume` prints a DO
-  line to start it again for each running envoy row whose turn is still outstanding. A row
-  whose turn ended gets a line naming its `result.md`: handle that report if you have not.
+  line to start it again for each running envoy row whose turn is outstanding, or ended with
+  no copy in `reports/` made after the last `send`; and one to dispatch the brief when only
+  the `READY` prompt went out. Follow them.
