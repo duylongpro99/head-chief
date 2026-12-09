@@ -200,8 +200,24 @@ $run: check the row's run= path".
   a run with no readable run.json to "Gone, or cannot continue".
 - **L3:** exit 7 at start now means "run `start --run` again", not an operator action.
 - **L4:** documented in envoy-workers.md Limits; the eval prints the real first label.
-- **L5:** the waiter table says the limit counts from the READY prompt.
-- **L6:** kept as the plan's open question 3 framed it: only a review of envoy-cooked work
-  must be Claude; other reviews follow the tier rules (now said in envoy-workers.md).
+- **L5:** superseded by the PR review below: the limit now counts per line sent.
+- **L6:** superseded by the operator's decision: every `-review` session is Claude.
 - **L7:** not changed; a duplicate waiter is harmless (see the finding).
 - Follow-on `-2` of a gone envoy: same tier, or Claude when the envoy itself failed.
+
+## PR #25 review (2026-12-09)
+
+- **Conflict with main in start.md step 8:** rebased on #24 and kept both its `.gitignore`
+  sentence and the six script paths with the `Envoy kinds` line.
+- **send exited 5 after sending:** confirmed in `prompt-wait.sh`: `not_settled` counts from
+  `dispatched_at`, set at the READY prompt and never reset. `start` now records the per-turn
+  limit in `<run>/turn-limit-min`, and `send` sets `timeout_minutes` to the minutes used so
+  far plus that limit before each line (`run-state.sh set`; envoy-peer untouched). `send`
+  also reports `sent` for 5 and 10 once `prompted_at` moved; only 6 means not sent.
+- **Unhandled ended report got only an info line:** `send` touches `<run>/line-sent`. Resume
+  asks to dispatch the brief when it is missing (only READY went out), and asks for a waiter
+  when `<dir>/reports/<name>.txt` is not newer than it.
+- **Unlisted waiter exit:** the waiter table has an "Any other" row.
+- **--no-read:** `send` and `wait` pass it, so pane text never reaches the supervisor.
+- **Tests:** a send after a 10-hour gap, a typed-but-stalled send, `--no-read`, and the
+  resume cases for never-dispatched, unhandled and handled reports.
