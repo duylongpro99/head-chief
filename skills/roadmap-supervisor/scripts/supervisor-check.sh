@@ -31,6 +31,10 @@
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
+#   It also writes <dir>/.gitignore when missing, so this machine's run state (.check/,
+#   .pending-state/, ledger.path, accepted.tsv, permission-suggestions.json, and the raw
+#   questions/, ideas/, actions/, reports/ files) stays out of git while the Markdown
+#   records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) can be committed.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
 #   commits not checked yet, the machine's load (marked HIGH when the 1-minute load is above
 #   six times the cores, free memory is below 10 percent, or swap is more than 80 percent
@@ -320,6 +324,23 @@ cmd_preflight() {
   return "$fails"
 }
 
+# The machine-local run state is ignored; the Markdown records stay committable.
+write_run_gitignore() {
+  cat > "$DIR/.gitignore" <<'EOF'
+# Written by roadmap-supervisor setup: this machine's run state, never committed.
+# The Markdown records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) stay.
+.check/
+.pending-state/
+ledger.path
+accepted.tsv
+permission-suggestions.json
+questions/
+ideas/
+actions/
+reports/
+EOF
+}
+
 cmd_setup() {
   local repo="" main="" test="" have_test=0
   while [ "$#" -gt 0 ]; do
@@ -336,6 +357,7 @@ cmd_setup() {
   git -C "$repo" rev-parse --verify -q "$main^{commit}" > /dev/null || die "setup: branch $main not found in $repo"
   case "$test" in *$'\n'*) die "setup: the test command must be one line" ;; esac
   mkdir -p "$CHECK"
+  [ -f "$DIR/.gitignore" ] || write_run_gitignore
   if [ "$have_test" -eq 0 ] && [ -f "$CHECK/conf" ]; then test="$(sed -n 's/^test=//p' "$CHECK/conf")"; fi
   printf 'repo=%s\nmain=%s\ntest=%s\n' "$repo" "$main" "$test" > "$CHECK/conf"
   [ -f "$CHECK/status-baseline" ] || git -C "$repo" status --porcelain > "$CHECK/status-baseline"
