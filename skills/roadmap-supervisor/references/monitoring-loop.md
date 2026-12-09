@@ -35,9 +35,10 @@ Never schedule short wake-ups to poll a session that will message you.
    matching `^D[0-9]+:` or `^D[0-9]+ seen$`, handle the answer first ("Handling answers" in
    `references/operator-gate.md`). A chat message that confirms an `A<n>` action: "Operator
    actions" there. Any other chat message from the operator (a question, an idea, a
-   change, a request for advice) follows `references/operator-ideas.md`.
-3. `ListAgents` and `herdr pane list`: which sessions are alive, which panes are open.
-4. For a session that has not reported: `herdr agent get <pane>` then
+   change, a request for advice) follows `references/operator-ideas.md`. An envoy waiter's
+   exit (`envoy-session.sh wait`): the table in `references/envoy-workers.md`.
+3. `ListAgents` and `herdr pane list`: which sessions are alive, which panes are open (an envoy: pane list only).
+4. For a Claude session that has not reported (an envoy has its waiter): `herdr agent get <pane>` then
    `herdr pane read <pane> --source recent-unwrapped | grep -v '^[[:space:]]*$' | tail -n 25`. A session stuck on an
    interactive prompt: answer it through SendMessage or `herdr pane run`, and fix the
    brief rule that let it block. A session whose `sessions.md` row says `operator-led` is not
@@ -132,7 +133,7 @@ session has sent no closing report:
    come by the next fallback wake-up, treat the session as one that cannot continue (next
    rule).
 
-**Gone, or cannot continue.** The pane is missing from `herdr pane list`, the session is
+**Gone, or cannot continue.** The pane is missing from `herdr pane list`, the session (not an envoy) is
 missing from `ListAgents`, the pane shows a usage-limit or context-exhausted message, or an
 asked-for report never came. Before you resume a session or send any session `continue`,
 here or anywhere else, run `supervisor-check.sh resume <dir>` in this turn: with a `(HIGH)`
@@ -141,7 +142,7 @@ load line or a restart line, send nothing, wait, and tell the operator.
 1. Inspect what it left: `git branch --list '<branch>*'`, `git worktree list`,
    `git log --oneline <main>..<branch>`, and whether the report file named in its brief
    exists.
-2. If the pane still exists, stop it with `stop-session.sh <pane-id>`.
+2. If the pane still exists, stop it with `stop-session.sh <pane-id>` (an envoy: `envoy-session.sh stop <run>`).
 3. Record in its `sessions.md` row what it left (branch, head commit, worktree, report file)
    and set the status to `stopped`.
 4. Open a follow-on session named with the `-2` suffix (the next free number if `-2` is
@@ -278,12 +279,12 @@ until it is answered. Do these steps in order:
 1. Stop the loop.
 2. Run the permission step ("When to run it" in `references/permission-suggestions.md`). It
    runs before `close` so its ledger item reaches `pending-decisions.final.md`.
-3. Stop every session still open with `stop-session.sh <pane-id>`.
+3. Stop every session still open with `stop-session.sh <pane-id>` (envoy: `envoy-session.sh stop <run>`).
 4. Run `pending-watch.sh close <dir>`: it stops the watcher and moves the ledger to
    `<dir>/pending-decisions.final.md`.
 5. Check that `pgrep -f "pending-watch.sh watch <dir>"` is empty (other supervisors on this
-   machine have their own watchers), and that no process a session started (browsers,
-   `caffeinate`) is left: `pgrep -fl <pattern>`.
+   machine have their own watchers), that `pgrep -f "envoy-session.sh wait"` lists no run of
+   this supervision, and that no process a session started (browsers, `caffeinate`) is left (`pgrep -fl <pattern>`).
 6. Run the post-merge steps from Config.
 7. Write `<dir>/skill-feedback.md`: one line for each place this skill was unclear or
    wrong, or each mistake of yours it should have prevented, including any in steps 1 to 6;

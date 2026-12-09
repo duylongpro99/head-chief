@@ -55,6 +55,12 @@ Record the choice in the model cell of the session's row in `sessions.md`, with 
 and the reason: `opus (strongest: changes the billing schema)`. Start the session with
 that model: `create-session.sh --model <model>`.
 
+A tier in Config may have the value `<kind>:<model>` (`cheaper=codex:gpt-5.2`): its sessions
+run on an envoy, opened and dispatched as `references/envoy-workers.md` says. The rules above
+pick the tier the same way. Only `default` and `cheaper` may be envoys; `strongest` stays a
+Claude model. Every `-review` session is a Claude session, never an envoy, whatever its
+tier says; one that reviews an envoy's work runs on the strongest tier. Record an envoy as `codex:gpt-5.2 (cheaper: renames a config key)`.
+
 When a second round at the same tier also fails, start the next round one tier up. If the
 tier is already the strongest, stop and ask through the operator gate: the brief or the
 plan is the likely problem, not the model.

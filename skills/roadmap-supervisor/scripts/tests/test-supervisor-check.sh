@@ -393,6 +393,24 @@ if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF "  heavy-run.sh=$HR" \
   && [ "$(mline '' 16)" = "Machine: unknown; recommended parallel cap: 2" ]; then ok "$name"
 else fail "$name" "rc=$RC $OUT"; fi
 
+# preflight and the envoy kinds: a stub envoy-peer through ENVOY_PEER_DIR, or none at all.
+EPS="$ROOT/stub-envoy-peer"; mkdir -p "$EPS/scripts"
+printf '#!/bin/sh\nexit 0\n' > "$EPS/scripts/prompt-wait.sh"
+printf '#!/bin/sh\nprintf "codex\\tselectable\\t/x/codex\\nomp\\tnot selectable: flags not verified\\t/x/omp\\ngrok\\tselectable\\t/x/grok\\n"\n' > "$EPS/scripts/probe.sh"
+chmod +x "$EPS/scripts/prompt-wait.sh" "$EPS/scripts/probe.sh"
+total=$((total + 1)); name="preflight prints the envoy kinds"
+OUT="$(HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR='' ENVOY_PEER_DIR="$EPS" "$CHECK" preflight "$P1" 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qx 'Envoy kinds: codex grok' && has "envoy-session.sh=$(cd "$HERE/.." && pwd -P)/envoy-session.sh"; then ok "$name"
+else fail "$name" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight does not fail without envoy-peer"
+# The checkout has envoy-peer next to this skill: use a copy of the skill without it.
+NH="$ROOT/noenvoy-home"; mkdir -p "$NH/.claude/skills"
+cp -R "$(cd "$HERE/../.." && pwd -P)" "$NH/.claude/skills/roadmap-supervisor"; rm -rf "$NH/.claude/skills/roadmap-supervisor/scripts/tests"
+OUT="$(HOME="$NH" HERDR_ENV=1 MANAGED_SESSION_DIR='' ENVOY_PEER_DIR="$ROOT/none" "$NH/.claude/skills/roadmap-supervisor/scripts/supervisor-check.sh" preflight "$P1" 2>&1)"; RC=$?
+if [ "$RC" -eq 0 ] && has "Envoy kinds: none (every worker tier must be a Claude model)" && has "RESULT: PREFLIGHT PASS"; then ok "$name"
+else fail "$name" "rc=$RC $OUT"; fi
+
 # preflight under a project sandbox: a copy of the skill in a temporary home that the
 # project's sandbox settings deny.
 SH="$ROOT/sbx-home"; SP="$ROOT/sbx-project"; mkdir -p "$SH/.claude/skills" "$SH/tools/bin" "$SP/.claude"
@@ -453,6 +471,53 @@ total=$((total + 1)); OUT="$(HOME="$H1" HERDR_ENV=1 "$CHECK" preflight "$ROOT/pf
 if [ "$RC" -eq 1 ] && has "FAIL: no such project folder" && has "PREFLIGHT FAIL"; then
   ok "preflight fails like its other checks when the project folder does not exist"
 else fail "preflight fails like its other checks when the project folder does not exist" "rc=$RC $OUT"; fi
+
+# resume and envoy rows: a running row naming a .envoy/runs/ folder needs a background waiter.
+total=$((total + 1)); new_repo envoy-resume; name="resume asks for a waiter when an envoy row has none"
+ERUN="$R/.envoy/runs/261209-1400-m3-cook-ab12"; mkdir -p "$ERUN"
+envoy_json() { printf '{"envoy":{"prompted_at":%s,"settled_at":%s,"last_status":"%s"}}\n' "$1" "$2" "$3" > "$ERUN/run.json"; }
+envoy_json '"2026-12-09T14:00:00Z"' null working
+printf '# State\n## Config\nsession dir: %s\nheavy-run.sh=%s\nloop: running\n' "$R" "$HR" > "$D/state.md"
+printf '| m3-cook | W:p9 | ak:cook | codex:gpt-5.2 (cheaper: mechanical) | briefs/m3-cook.md run=%s | running | |\n| m2-cook | W:p7 | ak:cook | opus | briefs/m2-cook.md | running | |\n' "$ERUN" > "$D/sessions.md"
+printf 'W:p7 m2-cook\nW:p9 m3-cook\n' > "$HERDR_STUB_PANES"
+run "$CHECK" resume "$D"
+if has "wait $ERUN with run_in_background: session m3-cook is an envoy and has no waiter" && has "pane W:p9: open"; then ok "$name"
+else fail "$name" "$OUT"; fi
+
+total=$((total + 1)); name="resume asks for no waiter on a Claude row, nor on an envoy row whose waiter runs"
+mkdir -p "$ROOT/waiter"; printf '#!/bin/sh\nsleep 30\n' > "$ROOT/waiter/envoy-session.sh"; chmod +x "$ROOT/waiter/envoy-session.sh"
+"$ROOT/waiter/envoy-session.sh" wait "$ERUN" & wpid=$!
+sleep 0.3; run "$CHECK" resume "$D"; kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+if ! has "has no waiter" && has "m2-cook"; then ok "$name"
+else fail "$name" "$OUT"; fi
+
+total=$((total + 1)); name="resume asks for the brief when the envoy only answered the READY test"
+envoy_json '"2026-12-09T14:00:00Z"' '"2026-12-09T14:00:30Z"' done; run "$CHECK" resume "$D"
+if has "never sent its brief: write the brief and dispatch it" && ! has "has no waiter" && ! has "no turn outstanding"; then ok "$name"
+else fail "$name" "$OUT"; fi
+
+total=$((total + 1)); name="resume asks for a waiter when the envoy's turn ended and its report is not in reports/ yet"
+touch "$ERUN/line-sent"; run "$CHECK" resume "$D"; out1="$OUT"
+mkdir -p "$D/reports"; printf 'old\n' > "$D/reports/m3-cook.txt"; touch -t 202001010000 "$D/reports/m3-cook.txt"
+run "$CHECK" resume "$D"
+if printf '%s' "$out1" | grep -q "Envoy m3-cook ended its turn and its report is not in reports/ yet: if this wake-up is its waiter exiting" \
+  && printf '%s' "$out1" | grep -q "otherwise start .*wait $ERUN with run_in_background" \
+  && has "Envoy m3-cook ended its turn and its report is not in reports/ yet"; then ok "$name"
+else fail "$name" "$out1
+$OUT"; fi
+
+total=$((total + 1)); name="resume asks for no waiter once the report was copied, and for one only after the operator action when it was blocked"
+touch "$ERUN/line-sent"; sleep 1; cp "$ERUN/run.json" "$D/reports/m3-cook.txt"; run "$CHECK" resume "$D"; out1="$OUT"
+envoy_json '"2026-12-09T14:00:00Z"' null blocked; run "$CHECK" resume "$D"
+if ! has "has no waiter" && has "is an envoy last seen at a sign-in, trust or approval screen: if its A<n> is still open" \
+  && ! printf '%s' "$out1" | grep -q "with run_in_background" && printf '%s' "$out1" | grep -q "envoy m3-cook: no turn outstanding; its last report is copied to"; then ok "$name"
+else fail "$name" "$out1
+$OUT"; fi
+
+total=$((total + 1)); name="resume sends an envoy row whose run folder has no run.json to the gone rule"
+rm -f "$ERUN/run.json"; run "$CHECK" resume "$D"
+if has "has no readable run.json: follow \"Gone, or cannot continue\"" && ! has "has no waiter"; then ok "$name"
+else fail "$name" "$OUT"; fi
 
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

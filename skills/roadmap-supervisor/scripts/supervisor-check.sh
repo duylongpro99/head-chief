@@ -11,14 +11,16 @@
 #   supervisor-check.sh accepted <dir>
 #
 # preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
-#   resolves the five script paths (this skill's pending-watch.sh, supervisor-check.sh and
-#   heavy-run.sh, and the managed-session skill's create-session.sh and stop-session.sh,
+#   resolves the six script paths (this skill's pending-watch.sh, supervisor-check.sh,
+#   heavy-run.sh and envoy-session.sh, and the managed-session skill's create-session.sh and stop-session.sh,
 #   searched in $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills,
 #   ~/.agents/skills) and checks each role skill of references/role-skill-map.md in
 #   <project>/.claude/skills or ~/.claude/skills. Prints the paths to record in Config, the
 #   absolute session directory (the folder create-session.sh must run from: a new session
 #   takes the current directory and sees only the skills installed there), the machine
-#   (cores, memory) with the parallel cap to recommend for it, and each missing role skill.
+#   (cores, memory) with the parallel cap to recommend for it, the envoy kinds a worker tier
+#   may use (`Envoy kinds:`, from `envoy-session.sh kinds`; "none" when the envoy-peer skill
+#   is missing or no kind is selectable, never a failure), and each missing role skill.
 #   When the sandbox is on in the project's .claude/settings.json, .claude/settings.local.json
 #   or ~/.claude/settings.json, it fails when a sandbox.filesystem.denyRead entry (or a
 #   permissions.deny Read(...) rule) covers this skill's scripts folder or the program of --test
@@ -40,7 +42,10 @@
 #   six times the cores, free memory is below 10 percent, or swap is more than 80 percent
 #   used while free memory is below 25 percent), a restart of the machine since the last resume, the loop state, TBD values and a
 #   missing session dir or heavy-run.sh path in state.md Config, the sessions.md rows
-#   still running and whether their panes exist, the ledger state, the open items, the
+#   still running and whether their panes exist (an envoy row, one naming a .envoy/runs/
+#   folder, gets a DO line when no `envoy-session.sh wait <run>` process runs and its turn is
+#   outstanding, ended without its report copied to reports/, never got its brief, or its pane
+#   is blocked), the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
 #   and the rules in resume-rules.txt. It changes nothing but <dir>/.check/boot-time, the
 #   machine's boot time it compares with on the next resume.
@@ -77,6 +82,7 @@ SELF="$HERE/$(basename "${BASH_SOURCE[0]}")"
 PW="$HERE/pending-watch.sh"
 SCAN="$HERE/secret-scan.sh"
 HR="$HERE/heavy-run.sh"
+ES="$HERE/envoy-session.sh"
 
 # The machine is overloaded when the 1-minute load is above this many times the core count,
 # or when less than this percentage of memory is free. One full test run limited to one
@@ -276,10 +282,14 @@ cmd_preflight() {
       && { ms="$(cd "$d" && pwd -P)"; break; }
   done
   echo "Script paths (record them in Config):"
-  for s in "$PW" "$SELF" "$HR" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
+  for s in "$PW" "$SELF" "$HR" "$ES" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
     if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
   done
   echo "Session directory: $proj  (run create-session.sh from here)"
+  # Envoy kinds are optional: without envoy-peer or a selectable kind every tier stays Claude.
+  local kinds=""
+  [ -x "$ES" ] && kinds="$(cd "$proj" 2>/dev/null && "$ES" kinds 2>/dev/null | awk -F'\t' '$2 == "selectable" { printf "%s%s", sep, $1; sep = " " }')"
+  echo "Envoy kinds: ${kinds:-none (every worker tier must be a Claude model)}"
   # One worker session with its tools takes about 8 GB; more than 3 at once is hard to supervise.
   if cores="$(ncpu)" && gb="$(mem_gb)"; then
     cap=$((${gb%.*} / 8)); [ "$cap" -ge 1 ] || cap=1; [ "$cap" -le 3 ] || cap=3
@@ -454,6 +464,36 @@ cmd_resume() {
         echo "    pane $pane: NOT in herdr pane list"
         add_do "Check pane $pane with herdr agent get. If it is gone, follow \"Gone, or cannot continue\" in the reference."
       fi
+    done <<< "$rows"
+    # An envoy row (its cells name a .envoy/runs/ folder) reports only through a background waiter.
+    local run sname estate
+    while IFS= read -r line; do
+      run="$(printf '%s\n' "$line" | grep -oE '[^][ |`()=]*\.envoy/runs/[^][ |`()=]+' | head -n 1)"
+      [ -n "$run" ] || continue
+      run="${run%/}"
+      pgrep -f "envoy-session.sh wait $run" > /dev/null 2>&1 && continue
+      sname="$(printf '%s\n' "$line" | awk -F'|' '{ c = $2; gsub(/^[ \t]+|[ \t]+$/, "", c); print c }')"
+      # A turn still outstanding needs a waiter; a blocked pane waits on the operator (a waiter
+      # would exit 4 at once). A turn that ended needs a waiter too until its report is copied to
+      # <dir>/reports/<name>.txt after the last line sent (<run>/line-sent): the waiter then exits
+      # at once with how the turn ended. With no line-sent, only the READY test prompt ever went out.
+      estate="norun"
+      [ -f "$run/run.json" ] && estate="$(jq -r '.envoy | if .last_status == "blocked" then "blocked"
+          elif .prompted_at != null and .settled_at == null then "outstanding" else "ended" end' "$run/run.json" 2>/dev/null || echo unread)"
+      if [ "$estate" = ended ]; then
+        if [ ! -e "$run/line-sent" ]; then estate=nobrief
+        elif [ ! "$DIR/reports/$sname.txt" -nt "$run/line-sent" ]; then estate=unhandled
+        fi
+      fi
+      case "$estate" in
+        # run.json says blocked until the next prompt-wait call, also after the operator fixed the pane.
+        blocked) add_do "Session $sname is an envoy last seen at a sign-in, trust or approval screen: if its A<n> is still open, leave it; once the operator has confirmed it, start $(q "$ES") wait $(q "$run") with run_in_background." ;;
+        ended) echo "    envoy $sname: no turn outstanding; its last report is copied to $DIR/reports/$sname.txt" ;;
+        nobrief) add_do "Session $sname is an envoy that answered the READY test but was never sent its brief: write the brief and dispatch it as \"Dispatch\" in references/envoy-workers.md says." ;;
+        unhandled) add_do "Envoy $sname ended its turn and its report is not in reports/ yet: if this wake-up is its waiter exiting, handle that exit as references/envoy-workers.md says; otherwise start $(q "$ES") wait $(q "$run") with run_in_background (it exits at once with how the turn ended)." ;;
+        outstanding) add_do "Start $(q "$ES") wait $(q "$run") with run_in_background: session $sname is an envoy and has no waiter." ;;
+        *) add_do "Session $sname names the envoy run $run, which has no readable run.json: follow \"Gone, or cannot continue\" in the reference." ;;
+      esac
     done <<< "$rows"
   else
     echo "  none"

@@ -107,6 +107,8 @@ You can also raise an idea, a change or a request for advice in the supervisor's
 
 Worker sessions share your machine, so full test suites and other heavy commands take turns: every session runs them through [`heavy-run.sh`](skills/roadmap-supervisor/scripts/heavy-run.sh), one lock for all supervisors on the machine, and a second run waits for the first. The parallel cap the supervisor proposes at Start is computed from the machine's memory (one session per 8 GB, between 1 and 3), and it opens no new session on a wake-up where the load is high. The lock only makes runs wait for each other; a project should still limit the workers of its own local test run (for example pnpm's `--workspace-concurrency` or a vitest worker cap).
 
+A worker tier can also run on another agent CLI. At Start the supervisor lists the envoy kinds it found (preflight's `Envoy kinds:` line); when you answer a tier as `<kind>:<model>`, for example `cheaper=codex:gpt-5.2`, its sessions open as envoy panes through `envoy-peer`'s scripts. Only the `default` and `cheaper` tiers may be envoys, and every review session stays a Claude session (on the strongest tier when it reviews an envoy's work). An envoy writes its report to a file instead of messaging the supervisor, runs without a sandbox or permission prompts, and has no test-run guard hook, so install `envoy-peer` and sign the CLI in inside a Herdr pane beforehand; a sign-in screen becomes an operator action for you. The procedure is in [`envoy-workers.md`](skills/roadmap-supervisor/references/envoy-workers.md).
+
 ## Requirements
 
 | Requirement | Needed for | Notes |
@@ -114,8 +116,8 @@ Worker sessions share your machine, so full test suites and other heavy commands
 | **Cross-session messaging** (`ListAgents` / `SendMessage`) | Everything | The feature `head-chief` is built on. Needs Claude Code ≥ 2.1.224 (macOS/Linux). If `ListAgents` is unavailable, the skill tells you and stops. |
 | **Ledger** at `<project-root>/.orchestrator/` | State | Created automatically by `head-chief`'s `init_ledger.py` on first run (idempotent). |
 | **Herdr** (`HERDR_ENV=1`) | Spawning / stopping sessions | Needed by `managed-session`, and so by `roadmap-supervisor`. Without it the chief still manages already-running sessions; it just can't create or stop them itself. |
-| **Herdr**, `jq`, `git` | `envoy-peer` | Herdr ≥ 0.8.0 with `HERDR_ENV=1`; there is no fallback outside Herdr. Bash 3.2 or later. |
-| **Agent CLIs** (codex, grok, omp, agy, claude) | `envoy-peer` | Install and log in to the kinds you want to use. Launch flags for each kind live in `skills/envoy-peer/references/kinds.json`; a kind without a verified row is not offered. |
+| **Herdr**, `jq`, `git` | `envoy-peer`, and envoy tiers of `roadmap-supervisor` (optional) | Herdr ≥ 0.8.0 with `HERDR_ENV=1`; there is no fallback outside Herdr. Bash 3.2 or later. |
+| **Agent CLIs** (codex, grok, omp, agy, claude) | `envoy-peer`, and envoy tiers of `roadmap-supervisor` | Install and log in to the kinds you want to use. Launch flags for each kind live in `skills/envoy-peer/references/kinds.json`; a kind without a verified row is not offered. |
 
 ## Install options
 
@@ -229,9 +231,10 @@ skills/
     evals/                 # Skill evaluation cases
   roadmap-supervisor/
     SKILL.md               # Supervisor flow: shape, start, briefs, monitoring, operator gate, cleanup
-    references/            # start, brief-template, role-skill-map, monitoring-loop, operator-gate, pending-decisions-format, permission-suggestions
+    references/            # start, brief-template, role-skill-map, monitoring-loop, operator-gate, pending-decisions-format, permission-suggestions, envoy-workers
     scripts/               # pending-watch.sh (no-model ledger watcher and writer), supervisor-check.sh
-                           # (setup, resume, accept/confirm gate), resume-rules.txt, and their tests
+                           # (setup, resume, accept/confirm gate), envoy-session.sh (envoy workers),
+                           # resume-rules.txt, and their tests
   ak-proposal-review/      # Standalone: local HTML proposal review
   ui-paper-pencil-design/  # Standalone: paper-and-pencil page style
   mac-app-leftovers/       # Standalone: find and clean leftovers of uninstalled macOS apps (also a uv script)
@@ -255,6 +258,7 @@ python3 scripts/quick_validate.py        # structural validation (ownership, res
 bash skills/roadmap-supervisor/scripts/tests/test-pending-watch.sh   # ledger watcher, stubbed herdr and terminal-notifier
 bash skills/roadmap-supervisor/scripts/tests/test-supervisor-check.sh # resume and the accept/confirm gate, on a temp git repo
 bash skills/roadmap-supervisor/scripts/tests/test-skill-limits.sh    # SKILL.md size, resume rules, lessons register
+bash skills/roadmap-supervisor/scripts/tests/test-envoy-session.sh   # envoy worker sessions, stubbed envoy-peer and herdr
 bash tests/test-install.sh                                           # install.sh links and ~/supervisor grants, in a temp HOME
 ```
 

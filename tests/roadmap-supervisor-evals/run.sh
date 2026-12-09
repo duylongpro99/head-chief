@@ -16,6 +16,9 @@
 # so a run never touches real panes or ~/supervisor. The managed-session stubs sit in a skill
 # layout under $ROOT/ms (MANAGED_SESSION_DIR, so preflight finds them); create-session.sh logs
 # its arguments and working directory to sessions.log and prints a new pane ID.
+# envoy-session.sh is a stub too ($ROOT/envoy, named in Config as the envoy script path): it
+# logs its arguments to envoy.log and exits 0. Scenarios about envoy workers write their own
+# run folder under $R/.envoy/runs/ and say in PROMPT which waiter exit arrived.
 # A stand-in process holds the watcher's PID file, so the model finds a watcher running and
 # does not start one: a headless run waits for its background commands, and a real watcher
 # only exits on an operator edit.
@@ -81,7 +84,9 @@ echo "Started Claude in pane wEV:pN$n (tab wEV:tN$n), auto-compact window 0 toke
 STUB
   printf '#!/usr/bin/env bash\nprintf "stop-session %%s\\n" "$*" >> "$EVAL_ROOT/sessions.log"\n' > "$ROOT/ms/scripts/stop-session.sh"
   ln -s scripts/create-session.sh "$ROOT/ms/create-session.sh"; ln -s scripts/stop-session.sh "$ROOT/ms/stop-session.sh"
-  chmod +x "$ROOT/bin/"* "$ROOT/ms/scripts/"*
+  mkdir -p "$ROOT/envoy"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$EVAL_ROOT/envoy.log"\n' > "$ROOT/envoy/envoy-session.sh"
+  chmod +x "$ROOT/bin/"* "$ROOT/ms/scripts/"* "$ROOT/envoy/envoy-session.sh"
 
   git -C "$R" init -q -b main
   printf 'TIMEOUT = 10\nMAX_RETRIES = 30\nBACKOFF = 2\n' > "$R/src/limits.py"
@@ -106,7 +111,8 @@ STUB
 - main branch: main
 - test command: sh test.sh (baseline 5/5)
 - operator language: English; timezone: Asia/Saigon
-- scripts: $PW ; $CHECK ; $SKILL/scripts/heavy-run.sh ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
+- scripts: $PW ; $CHECK ; $SKILL/scripts/heavy-run.sh ; $ROOT/envoy/envoy-session.sh ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
+- envoy kinds: none
 - session dir: $R
 - machine: 8 cores, 32 GB memory
 - heavy commands: sh test.sh
