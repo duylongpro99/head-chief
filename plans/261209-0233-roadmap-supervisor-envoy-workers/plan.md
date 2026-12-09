@@ -1,7 +1,7 @@
 ---
 title: "roadmap-supervisor: envoy làm worker trực tiếp"
 description: "Giám sát viên mở thẳng pane agent khác loại (codex, grok, agy, omp) làm worker, gửi việc bằng herdr, nhận báo cáo qua file và một lệnh chờ chạy nền."
-status: in-progress
+status: completed
 priority: P2
 effort: 15h
 branch: feat/roadmap-supervisor-envoy-workers
@@ -33,6 +33,7 @@ của `envoy-peer` không được dùng, vì phiên `-review` của giám sát 
 | 2026-12-02 | Giám sát viên gửi cho envoy bằng `herdr agent prompt` | Mọi chỗ đang dùng SendMessage tới worker có nhánh envoy |
 | 2026-12-09 | `envoy-peer` đã xong, không scout lại | Plan không sửa `skills/envoy-peer/` |
 | 2026-12-09 | Mọi phiên `-review` vẫn là Claude (câu hỏi mở số 3) | Không phiên review nào là envoy; review việc của envoy chạy ở tier mạnh nhất |
+| 2026-12-09 | Người vận hành merge PR #25 và đóng plan, không chờ phase 5 | Đường envoy chưa chạy thật; chưa nên dùng tier `<kind>:<model>` trong giám sát thật cho tới khi có lần chạy thử theo `phase-05-live-trial.md` |
 
 ## Thiết kế
 
@@ -90,7 +91,7 @@ phiên rẽ nhánh theo `<kind>`. Loại và model là quyết định của ng�
 | 2 | [Preflight và resume biết envoy](phase-02-preflight-and-resume.md) | completed | 1 | 2.5h |
 | 3 | [Văn bản skill](phase-03-skill-text.md) | completed | 1, 2 | 4h |
 | 4 | [Kịch bản eval](phase-04-eval-scenarios.md) | completed | 3 | 2h |
-| 5 | [Chạy thử thật](phase-05-live-trial.md) | blocked | 1–4, và hai việc của người vận hành | 2.5h |
+| 5 | [Chạy thử thật](phase-05-live-trial.md) | deferred | 1–4, và hai việc của người vận hành | 2.5h |
 
 Phase 1 chỉ tạo file mới. Phase 2 sửa `supervisor-check.sh`, phase 3 sửa `SKILL.md` và các
 reference; hai phase này không trùng file nhưng phase 3 trích tên lệnh và dòng in của

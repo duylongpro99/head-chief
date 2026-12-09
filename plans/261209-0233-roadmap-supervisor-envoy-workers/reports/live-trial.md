@@ -1,13 +1,13 @@
-# Chạy thử thật: envoy làm worker (một phần, phase 5 còn chặn)
+# Chạy thử thật: envoy làm worker (một phần, phase 5 hoãn)
 
 Ngày 2026-12-09, Herdr trong pane `wC:pT0`, repo git tạm trong scratchpad (đã xoá).
 
 ## Kết luận
 
-Phase 5 vẫn **blocked**. Không loại envoy nào có skill `ak-*` (`~/.codex/skills`,
+Phase 5 **hoãn**: người vận hành merge PR #25 và đóng plan ngày 2026-12-09 mà không chờ lần chạy thử này. Không loại envoy nào có skill `ak-*` (`~/.codex/skills`,
 `~/.grok/skills`, `~/.omp/skills`, `~/.omp/agent/skills`, `~/.gemini/antigravity/skills`,
 `~/.agents/skills` đều không có thư mục `ak-*`), và codex vẫn dừng ở màn hình đăng nhập hoặc
-trust trong pane Herdr. Theo plan, phase 3 chưa được đưa vào `main`.
+trust trong pane Herdr. Văn bản skill (phase 3) vì vậy đã vào `main` trước khi đường envoy chạy thật.
 
 Phần chạy được là đường mở và đóng của `envoy-session.sh` trên script `envoy-peer` thật.
 

@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Chạy thử thật"
-status: blocked
+status: deferred
 priority: P1
 effort: 2.5h
 dependencies: [1, 2, 3, 4]
