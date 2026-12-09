@@ -1,2 +1,0 @@
-rs-blog-p04-cook: phase 4 xong, commit 13f5510 trên main (không push). Sửa 1 lỗi render phần 7 (SelfCheck backtick thô) trên PR #22 bằng update_post, mirror vào drafts/rs-07.mdx. 9 body trả về: privacy grep trống, secret-scan không hit. Render và điều hướng series RS-01→RS-09 đúng. Thứ tự merge #17→#24 trong drafts/prs.md. plan.md status completed, phase 4 Done. PR #17–#24 vẫn open. Check notify không có trên head mới 42f3b6b của PR #22. Báo cáo: plans/reports/cook-261129-1700-rs-blog-verify-prs.md
-Status: DONE

@@ -1,6 +1,0 @@
-p03
-Câu hỏi: cris_blog từ chối bài 2–9 vì series roadmap-supervisor chưa có trên main ("series chưa có trên main. Tạo nó cùng bài bằng newSeries, hoặc dùng upsert_series trước"). Bài 2–9 đã viết xong, qua self-check và privacy grep. Làm thế nào?
-- A (đề xuất): bạn merge cris_blog PR #16 (bài 1 + series, CI xanh, có preview) khi đã đọc preview; trả lời "D4: merged" — supervisor mở session mới chạy create_post cho bài 2–9 từ bản nháp đã commit (khoảng 10–15 phút)
-- B: supervisor merge PR #16 thay bạn (gh pr merge) rồi chạy tiếp bài 2–9 — nhanh hơn, nhưng bài 1 lên blog thật mà bạn chưa duyệt
-- C: dừng ở đây; bài 2–9 giữ ở bản nháp trong repo, bạn tự mở PR sau
-Chặn: p03 (8 PR bài 2–9), p04

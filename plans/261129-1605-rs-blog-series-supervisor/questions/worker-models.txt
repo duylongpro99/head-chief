@@ -1,6 +1,0 @@
-Start
-Câu hỏi: Dùng model nào cho từng mức worker (mạnh nhất / mặc định / rẻ hơn)?
-- A (đề xuất): mạnh nhất=fable, mặc định=opus, rẻ hơn=sonnet — viết 9 bài cần giọng văn và độ chính xác số liệu, nên phase 1–3 chạy opus; phase 4 (kiểm tra PR) có thể xuống sonnet
-- B: tất cả opus — đơn giản, chi phí cao hơn B một chút ở phase 4
-- C: mạnh nhất=opus, mặc định=sonnet, rẻ hơn=haiku — rẻ nhất, rủi ro bài viết kém hơn và bịa số
-Chặn: mọi session worker (rs-blog-p01-cook trở đi)
