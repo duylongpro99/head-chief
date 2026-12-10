@@ -188,8 +188,15 @@ discrepancy without the value.
 
 A worker that reports a `SECRETS BLOCK` names the ref and the hook's reason. Look the
 reason up before you act:
-- "could not be identified as a trusted adapter", or `preflight --secrets` prints `claude
-  pin: stale`: Claude Code was updated, and every grant is void. Keep **one** OPEN
+- "is refused for this agent" (the hook gives one sentence for three causes: an operator
+  block, an unidentified `claude`, a destination off the grant's allowed hosts): run the
+  preflight `--secrets` check from step 7 of `references/start.md` before anything else. If
+  `claude pin` is `ok`, the cause is a block or a host limit, which a re-pin cannot fix: keep
+  **one** OPEN operator-gate item asking whether that ref is blocked or host-limited (`ak
+  secrets grants` shows it) and whether the session should go on without it; never ask for
+  a re-pin, and do not retry. If it is `stale` or `unpinned`, follow the next rule.
+- `preflight --secrets` prints `claude pin: stale` or `unpinned`: Claude Code was updated,
+  and every grant is void. Keep **one** OPEN
   operator-gate item, "Claude Code was updated: run `ak secrets trust claude --refresh`,
   then `bash <dir>/grant-secrets.sh`", and add each later report of this kind to it; never
   open one item per ref or per session. When the operator says it is done, run the preflight

@@ -48,7 +48,9 @@
 # secrets-marker: run in a new git worktree that will use secrets. Copies .agentkit/ownership.json
 #   from the main checkout when the worktree has none, so ak looks its secrets up in the
 #   repository's slot. When git would show .agentkit/ there, it adds /.agentkit/ to the repository's
-#   local info/exclude, so `git worktree remove` still works. Never commit that file.
+#   local info/exclude, so `git worktree remove` still works. That exclude file is shared by every
+#   worktree of the repository, the main checkout included, so .agentkit/ leaves git status there
+#   too. Never commit that file.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
@@ -982,7 +984,7 @@ cmd_secrets_marker() {
   if [ -n "$(git -C "$top" status --porcelain -- .agentkit 2>/dev/null)" ]; then
     exclude="$(cd "$top" && git rev-parse --path-format=absolute --git-path info/exclude)"
     mkdir -p "$(dirname "$exclude")" && printf '/.agentkit/\n' >> "$exclude" \
-      && echo "  added /.agentkit/ to $exclude (local to this machine, never committed)"
+      && echo "  added /.agentkit/ to $exclude (local to this machine and shared by every worktree of the repository, the main checkout included; never committed)"
   fi
 }
 
