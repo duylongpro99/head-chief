@@ -173,6 +173,8 @@ nothing goes back to the session; run the same `accept` again on a later wake-up
   The script then keeps that commit unchecked until its own session reports.
 - `--allow-dirty <path-or-glob>` for a report path a brief names, or the write scope of a
   session that still runs on main.
+- When Config has a `Test env`, put it before the command, never in it:
+  `<VAR>=${secret:<REF>} supervisor-check.sh accept ...`; the tests inherit it.
 - `--no-tests` only when the test command needs live credentials or costs money and the
   operator has said to skip it.
 - `--secret-ok <file>:<line>` only for a secret hit you have judged a clear false positive
@@ -183,6 +185,32 @@ A `possible secret` FAIL names the file, line and kind, never the value. Do not 
 where (report, commit, pane), and the recommendation to rotate it; a value in a commit on
 main also needs the operator's decision on rewriting history. Send the session the
 discrepancy without the value.
+
+A worker that reports a `SECRETS BLOCK` names the ref and the hook's reason. Look the
+reason up before you act:
+- "is refused for this agent" (the hook gives one sentence for three causes: an operator
+  block, an unidentified `claude`, a destination off the grant's allowed hosts): run the
+  preflight `--secrets` check from step 7 of `references/start.md` before anything else. If
+  `claude pin` is `ok`, the cause is a block or a host limit, which a re-pin cannot fix: keep
+  **one** OPEN operator-gate item asking whether that ref is blocked or host-limited (`ak
+  secrets grants` shows it) and whether the session should go on without it; never ask for
+  a re-pin, and do not retry. If it is `stale` or `unpinned`, follow the next rule.
+- `preflight --secrets` prints `claude pin: stale` or `unpinned`: Claude Code was updated,
+  and every grant is void. Keep **one** OPEN
+  operator-gate item, "Claude Code was updated: run `ak secrets trust claude --refresh`,
+  then `bash <dir>/grant-secrets.sh`", and add each later report of this kind to it; never
+  open one item per ref or per session. When the operator says it is done, run the preflight
+  `--secrets` check from step 7 of `references/start.md`, then tell the blocked sessions to retry.
+- "needs approval that nobody has given yet": the ref is not granted in that session's
+  slot. A worker in a worktree without the AK marker gets this: tell it to run
+  `supervisor-check.sh secrets-marker <worktree>` and retry. Otherwise the ref is missing
+  from Config `Secrets` or its grant expired: an operator-gate item as "Secrets" in
+  `references/operator-gate.md` says.
+- Never retry a refused ref in a loop; the hook rate-limits requests.
+
+A worker `blocked` at a permission prompt for a command that uses a secret is not refused:
+the hook asks before each such command while Config records `auto-allow: off`. Tell the
+operator the pane; do not answer the prompt for them.
 
 It prints `ok` or `FAIL` per check, then `RESULT: CHECKS PASS` or `RESULT: FAIL`. A commit
 it says "belongs to no named session" that is neither this session's nor a running
@@ -268,7 +296,7 @@ answer does:
 4. When an answer arrives, record it ("Handling answers" in `references/operator-gate.md`). If it unblocks an item, start
    its session, write "loop: running" in Config, and start the loop again: call
    `ScheduleWakeup` with the loop prompt from Config and the cadence above. If that call is
-   refused, start the loop as step 18 of `references/start.md` says. If the answer unblocks
+   refused, start the loop as step 19 of `references/start.md` says. If the answer unblocks
    nothing, stay paused.
 
 **Finish.** Every requested item (roadmap row or plan phase) is done and checked, or the

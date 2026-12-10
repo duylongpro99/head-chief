@@ -27,7 +27,23 @@ esac
 exit 0
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/bin/terminal-notifier"
-chmod +x "$ROOT/bin/herdr" "$ROOT/bin/terminal-notifier"
+# ak answers `secrets trust claude --json` and `secrets list --json` from the files the
+# AK_STUB_* variables name; a missing file is a failed command.
+cat > "$ROOT/bin/ak" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "secrets trust") f="${AK_STUB_TRUST:-}" ;;
+  "secrets list") f="${AK_STUB_LIST:-}" ;;
+  *) exit 2 ;;
+esac
+[ -n "$f" ] && [ -f "$f" ] && cat "$f" && exit 0
+exit 1
+STUB
+printf '#!/usr/bin/env bash\necho "stub claude"\n' > "$ROOT/bin/claude"
+chmod +x "$ROOT/bin/herdr" "$ROOT/bin/terminal-notifier" "$ROOT/bin/ak" "$ROOT/bin/claude"
+export AK_STUB_TRUST="$ROOT/ak-trust.json" AK_STUB_LIST="$ROOT/ak-list.json"
+printf '{"schema_version":1,"kind":"secrets.trust","data":{"adapter":"claude","pinned":false}}\n' > "$AK_STUB_TRUST"
+printf '{"schema_version":1,"kind":"secrets.list","data":[]}\n' > "$AK_STUB_LIST"
 export PATH="$ROOT/bin:$PATH"
 
 cleanup() { pkill -f "pending-watch.sh watch $ROOT" 2>/dev/null; rm -rf "$ROOT"; }
@@ -518,6 +534,120 @@ total=$((total + 1)); name="resume sends an envoy row whose run folder has no ru
 rm -f "$ERUN/run.json"; run "$CHECK" resume "$D"
 if has "has no readable run.json: follow \"Gone, or cannot continue\"" && ! has "has no waiter"; then ok "$name"
 else fail "$name" "$OUT"; fi
+
+# preflight's Secrets block, with the stub ak and claude on PATH.
+SPJ="$ROOT/sec-project"; mkdir -p "$SPJ/.claude"
+MSD="$P1/.claude/skills/managed-session"
+pfs() { OUT="$(env -u AGENTKIT_SECRETS_INJECT_AUTO_ALLOW HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR="$MSD" "$CHECK" preflight "$SPJ" "$@" 2>&1)"; RC=$?; }
+trust() { printf '{"schema_version":1,"kind":"secrets.trust","data":{"adapter":"claude","pinned":true,"binaries":[{"path":"%s","fingerprint":"%s"}]}}\n' "$1" "$2" > "$AK_STUB_TRUST"; }
+listed() { printf '{"schema_version":1,"kind":"secrets.list","data":[%s]}\n' "$(for r in "$@"; do printf '{"ref":"%s","hint":"…abcd"},' "$r"; done | sed 's/,$//')" > "$AK_STUB_LIST"; }
+CLAUDE_FP="sha256:$(shasum -a 256 "$ROOT/bin/claude" | cut -d' ' -f1)"
+
+total=$((total + 1)); name="preflight without --secrets prints the Secrets block and only warns"
+pfs
+if [ "$RC" -eq 0 ] && has "Secrets:" && has "  ak: $ROOT/bin/ak" && has "  hook: missing (no .claude/hooks/secrets-inject.cjs)" \
+  && has "  claude pin: unpinned" && has "WARN: secrets not ready here (hook missing, not an AK project, claude unpinned)" \
+  && ! has "FAIL" && has "PREFLIGHT PASS"; then ok "$name"
+else fail "$name" "rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight --secrets fails on a missing hook, an unwired hook and a missing AK marker"
+pfs --secrets 'X_A'; out1="$OUT"; rc1=$RC
+mkdir -p "$SPJ/.claude/hooks"; touch "$SPJ/.claude/hooks/secrets-inject.cjs"; printf '{}\n' > "$SPJ/.claude/settings.json"
+pfs --secrets 'X_A'
+if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -qF "FAIL: secrets: the secrets-inject hook is not ready" \
+  && printf '%s' "$out1" | grep -qF "has no .agentkit/ownership.json" && printf '%s' "$out1" | grep -qF "PREFLIGHT FAIL" \
+  && [ "$RC" -eq 1 ] && has "hook: missing (not wired in .claude/settings.json, settings.local.json or ~/.claude/settings.json)" && has "FAIL: secrets: the secrets-inject hook"
+then ok "$name"; else fail "$name" "no hook: rc=$rc1 $out1 /// unwired: rc=$RC $OUT"; fi
+
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash|WebFetch","hooks":[{"type":"command","command":"node .claude/hooks/secrets-inject.cjs"}]}]}}\n' > "$SPJ/.claude/settings.local.json"
+mkdir -p "$SPJ/.agentkit"; printf '{"version":1,"project_id":"sec","files":[]}\n' > "$SPJ/.agentkit/ownership.json"
+
+total=$((total + 1)); name="preflight --secrets fails when claude is unpinned or the pin is stale"
+printf '{"schema_version":1,"kind":"secrets.trust","data":{"adapter":"claude","pinned":false}}\n' > "$AK_STUB_TRUST"; listed X_A
+pfs --secrets 'X_A'; out1="$OUT"; rc1=$RC
+trust "$ROOT/other/claude" "$CLAUDE_FP"; pfs --secrets 'X_A'; out2="$OUT"; rc2=$RC
+trust "$ROOT/bin/claude" "sha256:0000000000000000000000000000000000000000000000000000000000000000"; pfs --secrets 'X_A'
+if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -qF "claude pin: unpinned" && printf '%s' "$out1" | grep -qF "ak secrets trust claude --refresh" \
+  && [ "$rc2" -eq 1 ] && printf '%s' "$out2" | grep -qF "claude pin: stale (pinned $ROOT/other/claude; claude on PATH is $ROOT/bin/claude)" \
+  && [ "$RC" -eq 1 ] && has "claude pin: stale ($ROOT/bin/claude changed since it was pinned)" && has "grant-secrets.sh again"
+then ok "$name"; else fail "$name" "unpinned: rc=$rc1 $out1 /// other path: rc=$rc2 $out2 /// other hash: rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight --secrets names each missing ref, and passes when hook, marker, pin and refs are ready"
+trust "$ROOT/bin/claude" "$CLAUDE_FP"; listed X_A
+pfs --secrets 'X_A X_B'; out1="$OUT"; rc1=$RC
+listed X_A X_B; pfs --secrets 'X_A X_B'
+if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -qF "refs: X_A ok, X_B MISSING" \
+  && printf '%s' "$out1" | grep -qF "FAIL: secrets: ref X_B is not stored. Fix: \`ak secrets set X_B\`" \
+  && ! printf '%s' "$out1" | grep -qF "ref X_A is not stored" \
+  && [ "$RC" -eq 0 ] && has "claude pin: ok" && has "hook: ok" && has "ak project: ok" && ! has "FAIL" && ! has "WARN: secrets not ready" && has "PREFLIGHT PASS"
+then ok "$name"; else fail "$name" "X_B missing: rc=$rc1 $out1 /// all ready: rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight --secrets warns, without failing, while the hook would ask before each secret command"
+out1="$OUT"
+OUT="$(AGENTKIT_SECRETS_INJECT_AUTO_ALLOW=1 HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR="$MSD" "$CHECK" preflight "$SPJ" --secrets 'X_A X_B' 2>&1)"; RC=$?
+if printf '%s' "$out1" | grep -qF "auto-allow: off" && printf '%s' "$out1" | grep -qF "WARN: secrets: AGENTKIT_SECRETS_INJECT_AUTO_ALLOW is not 1" \
+  && [ "$RC" -eq 0 ] && has "auto-allow: on" && ! has "WARN: secrets"; then ok "$name"
+else fail "$name" "off: $out1 /// on: rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight refuses a bad ref name or an empty --secrets with exit 2"
+pfs --secrets 'bad-name'; out1="$OUT"; rc1=$RC; pfs --secrets ' '
+if [ "$rc1" -eq 2 ] && printf '%s' "$out1" | grep -qF "bad ref name 'bad-name'" && [ "$RC" -eq 2 ]; then ok "$name"
+else fail "$name" "rc=$rc1 $out1 /// empty: rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight without ak on PATH warns, and fails with --secrets"
+NOAK_PATH="$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -n "$d" ] && [ ! -x "$d/ak" ] && printf '%s:' "$d"; done)"
+OUT="$(PATH="$NOAK_PATH" HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR="$MSD" "$CHECK" preflight "$SPJ" 2>&1)"; RC=$?; out1="$OUT"; rc1=$RC
+OUT="$(PATH="$NOAK_PATH" HOME="$H1" HERDR_ENV=1 MANAGED_SESSION_DIR="$MSD" "$CHECK" preflight "$SPJ" --secrets 'X_A' 2>&1)"; RC=$?
+if [ "$rc1" -eq 0 ] && printf '%s' "$out1" | grep -qF "  ak: missing" && printf '%s' "$out1" | grep -qF "WARN: secrets not ready here (ak missing" \
+  && [ "$RC" -eq 1 ] && has "FAIL: secrets: ak is not on PATH"; then ok "$name"
+else fail "$name" "no flag: rc=$rc1 $out1 /// --secrets: rc=$RC $OUT"; fi
+
+# grant-script: a file of grant commands for the operator, never run, never a value.
+total=$((total + 1)); name="grant-script writes one --repo grant per ref, mode 700, ignored by git, and nothing else"
+new_repo grants; listed X_A X_B
+run "$CHECK" grant-script "$D" --ttl 7d X_A X_B; GS="$D/grant-secrets.sh"
+mode="$(stat -f '%Lp' "$GS" 2>/dev/null || stat -c '%a' "$GS" 2>/dev/null)"
+body="$(grep -v '^#' "$GS" 2>/dev/null)"
+want="$(printf 'set -euo pipefail\ncd %q\nak secrets grant X_A --agent claude --repo --ttl 7d\nak secrets grant X_B --agent claude --repo --ttl 7d' "$R")"
+if [ "$RC" -eq 0 ] && has "with 2 grant(s) for 7d; not run" && [ "$mode" = 700 ] && [ "$body" = "$want" ] \
+  && head -n 1 "$GS" | grep -qx '#!/usr/bin/env bash' && bash -n "$GS" \
+  && [ -z "$(g status --porcelain --untracked-files=all -- plans | grep grant-secrets)" ]; then ok "$name"
+else fail "$name" "rc=$RC mode=$mode $OUT /// $(cat "$GS" 2>/dev/null)"; fi
+
+total=$((total + 1)); name="grant-script refuses a bad ref, a bad ttl, no ref, and a folder without setup"
+rm -f "$GS"; bad=""
+for args in "--ttl 7d x_a" "--ttl 7d X-A" "--ttl 7days X_A" "--ttl 0d X_A" "--ttl d X_A" "--ttl 7d" "X_A"; do
+  # shellcheck disable=SC2086
+  "$CHECK" grant-script "$D" $args > /dev/null 2>&1; rc=$?
+  [ "$rc" -eq 2 ] || bad="$bad [$args: rc=$rc]"
+done
+mkdir -p "$ROOT/nosetup"; "$CHECK" grant-script "$ROOT/nosetup" --ttl 7d X_A > /dev/null 2>&1; rc=$?
+run "$CHECK" grant-script "$D" --ttl 7d X_A X_C
+if [ -z "$bad" ] && [ ! -e "$GS" ] && [ "$rc" -eq 2 ] && [ ! -e "$ROOT/nosetup/grant-secrets.sh" ] \
+  && [ "$RC" -eq 2 ] && has "not stored yet: X_C"; then ok "$name (and a ref that is not stored)"
+else fail "$name" "$bad nosetup rc=$rc /// unstored: rc=$RC $OUT"; fi
+
+# secrets-marker: a worktree gets the main checkout's AK marker, once.
+total=$((total + 1)); name="secrets-marker copies the AK marker into a worktree once, and refuses without one"
+new_repo marker; WT="$ROOT/marker-wt"; g worktree add -q "$WT" -b wt 2>/dev/null
+run "$CHECK" secrets-marker "$WT"; out1="$OUT"; rc1=$RC; [ -e "$WT/.agentkit" ] && rc1=9
+mkdir -p "$R/.agentkit"; printf '{"version":1,"project_id":"marker","files":[]}\n' > "$R/.agentkit/ownership.json"
+run "$CHECK" secrets-marker "$WT"; out2="$OUT"; rc2=$RC
+run "$CHECK" secrets-marker "$WT"; out3="$OUT"; rc3=$RC
+run "$CHECK" secrets-marker "$R"
+if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -qF "not an AK project" \
+  && [ "$rc2" -eq 0 ] && cmp -s "$R/.agentkit/ownership.json" "$WT/.agentkit/ownership.json" \
+  && printf '%s' "$out2" | grep -qF "added /.agentkit/ to" && [ -z "$(git -C "$WT" status --porcelain)" ] \
+  && [ "$rc3" -eq 0 ] && printf '%s' "$out3" | grep -qF "already exists" \
+  && [ "$RC" -eq 0 ] && has "is the main checkout; nothing to copy" && g worktree remove "$WT" 2>/dev/null; then ok "$name (and the worktree still removes)"
+else fail "$name" "no marker: rc=$rc1 $out1 /// copy: rc=$rc2 $out2 /// again: rc=$rc3 $out3 /// main: rc=$RC $OUT"; fi
+
+total=$((total + 1)); name="preflight never prints a value hint, and setup refuses a secret reference in the test command"
+listed X_A X_B; pfs --secrets 'X_A X_B'; out1="$OUT"
+new_repo refuse; run "$CHECK" setup "$D" --repo "$R" --main main --test 'API_TOKEN=${secret:X_A} sh test.sh'
+if ! printf '%s' "$out1" | grep -q 'abcd' && [ "$RC" -eq 2 ] && has "must not hold a secret reference" \
+  && grep -q '^test=sh test.sh$' "$D/.check/conf"; then ok "$name"
+else fail "$name" "preflight: $out1 /// setup: rc=$RC $OUT"; fi
 
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

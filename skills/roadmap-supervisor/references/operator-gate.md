@@ -78,18 +78,49 @@ prints them. Never write `operator-actions.md` with Edit, Write or a redirect.
 
 ## Secrets
 
-You and every session you start handle live credentials only through commands that never
-show them. For your own commands (post-merge steps, read-only checks of an action):
+`ak secrets` is the one source of live credentials, for you and every session you start. A
+model never sees a value: it writes a reference, `${secret:<REF>}`, in a Bash command, and
+the project's `secrets-inject` hook puts the value in, in memory, when the command runs
+(`<VAR>=${secret:<REF>} <heavy-run.sh> -c '<test>'`). `ak secrets audit` records every
+release. Refs are named `<PROJECT>_<KEY>` and listed in Config `Secrets` (step 7 of
+`references/start.md`).
 
-- Read a Keychain or environment value only into a variable inside the one command that uses
-  it. Never run `security find-generic-password ... -w`, `printenv`, `echo`, `cat` or a
-  `set -x` shell on a secret by itself.
-- To check that an item exists, send its output to `/dev/null` and report only found or not
-  found (`security find-generic-password -s <item> >/dev/null 2>&1 && echo found`).
-- When a tool needs the value, pass it through stdin or a temp file created with `umask 077`
-  and removed in the same command. Report only success or failure.
+- Check refs with `supervisor-check.sh preflight <project path> --secrets '<REF> ...'`: it
+  prints names and ok or MISSING. A raw `ak secrets list --json` shows every ref on the
+  machine with the last characters of each value; do not run it.
+- A reference goes only where the value must go: as an env prefix before the command that
+  needs it, `<VAR>=${secret:<REF>} <heavy-run.sh> -c '<test>'`, or before
+  `supervisor-check.sh accept ...` (Config `Test env`). Never inside the quotes of `-c`,
+  never in the test command or `setup --test` (it would be saved and printed), never in a
+  heredoc, `echo`, `pending-watch.sh add` or `action-add`, or `git commit -m`: the hook reads
+  the whole Bash command and puts the value in. Everywhere else, name the ref bare.
+- Never run `ak secrets get --reveal`, `ak secrets resolve`, `ak secrets run`,
+  `security find-generic-password ... -w`, `export`, `printenv`, `echo`, `cat` or a
+  `set -x` shell on a secret, and never write a `.env` or a temp file holding a value (the
+  import of step 7 is the one exception: its temp file is removed in the same command).
+- Only the operator runs `ak secrets grant`, `approve` and `trust`, in a terminal of their
+  own; ak refuses them under an agent. Never run them, even when you may run commands
+  without being asked. At Start they run `<dir>/grant-secrets.sh`: one `--repo` grant per
+  ref, for the roadmap's length, valid in every git worktree of the repository. They run it
+  again after a re-pin or a new ref.
+- Unless the operator set `AGENTKIT_SECRETS_INJECT_AUTO_ALLOW=1` in their own environment
+  (preflight prints `auto-allow: on`), the hook asks for a permission prompt on every command
+  it put a value in, even under `--dangerously-skip-permissions`. A worker waiting at such a
+  prompt is expected then: tell the operator which pane. Never set the variable yourself.
+- A worktree is covered only once it holds the project's AK marker: the session that creates
+  it runs `supervisor-check.sh secrets-marker <worktree>` once, and never commits
+  `.agentkit/`. Without the marker ak looks the secret up in its shared default slot and
+  refuses it.
+- A ref the work needs mid-run that Config does not list becomes an operator-gate item: the
+  ref name and why it is needed. Once the operator agrees and it is stored (`ak secrets set
+  <REF>`, their action), add it to Config `Secrets`, run `grant-script` again with the full
+  list, and add an operator action to run `<dir>/grant-secrets.sh` again (a grant replaces
+  the earlier one on its scope). The file then stays complete for the next re-pin.
+- Write a brief, doc or report that must show the reference form with Write or Edit, never
+  through Bash.
 - Never put a value in a brief, a ledger item, an action, `state.md` or a chat line. Name the
-  item instead.
+  ref instead. A released value can still reach the harness transcript; when you suspect a
+  leak, ask the operator to rotate it (`ak secrets rotate <REF>`).
 
 Every brief carries the matching rule (`references/brief-template.md`, Rules). When a
 session reports that it printed a secret, or `accept` finds one, it is an operator-gate

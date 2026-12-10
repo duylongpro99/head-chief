@@ -15,7 +15,7 @@ A session is an envoy when its tier in Config ("worker models") has the value
 `<kind>:<model>`, for example `cheaper=codex:gpt-5.2`. The tier rules of
 `references/role-skill-map.md` stay the same; only how the session is opened changes. Only
 the kinds preflight printed on its `Envoy kinds:` line can be used. The kind and model are
-the operator's decision (step 14 of `references/start.md`).
+the operator's decision (step 15 of `references/start.md`).
 
 ## Open
 

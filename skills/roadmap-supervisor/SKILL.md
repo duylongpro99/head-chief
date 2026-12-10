@@ -41,10 +41,10 @@ one matches. When `<dir>/state.md` exists, never run Start again. Rebuild state 
 1. Read `<dir>/state.md` and `<dir>/sessions.md`.
 2. Run `supervisor-check.sh resume <dir>`. Do every line under "DO now", in order, and keep to the rules it prints at the end. Do not Read the whole ledger.
 3. If the text of `references/monitoring-loop.md` or `references/operator-gate.md` is not in this conversation (not Read since the last compaction or restart), read that file in full. The same goes for `references/brief-template.md` before a brief, `references/operator-ideas.md` before handling an operator message that is not an answer, and `references/pending-decisions-format.md` before acting on `pending-watch.sh` output you do not recognise.
-4. If Config in `state.md` still has a `TBD` value, do the steps of `references/start.md` that settle it (14 to 19). This finishes Start; it does not run it again. Open no session while a worker model or the parallel cap is `TBD`.
+4. If Config in `state.md` still has a `TBD` value, do the steps of `references/start.md` that settle it (7 for `Secrets check`, 15 to 20). This finishes Start; it does not run it again. Open no session while a worker model or the parallel cap is `TBD`.
 5. Continue with "On each wake-up or message" in `references/monitoring-loop.md`. If Config says "loop: paused" and no new answer unblocks an item, schedule no wake-up and end the turn.
 
-If the folder has `sessions.md` but no `state.md` (an older run of this skill), do step 8 of
+If the folder has `sessions.md` but no `state.md` (an older run of this skill), do step 9 of
 `references/start.md` from the source, `sessions.md` and the ledger archive, then continue from step 2.
 
 ## Shape of the work
@@ -68,14 +68,14 @@ a phase".
 ## Start
 
 Run Start only when no `state.md` exists for this work (see Resume). Read
-`references/start.md` and do its 19 steps in order: preflight, read the source, create the
+`references/start.md` and do its 20 steps in order: preflight, read the source, create the
 supervisor folder with `state.md` and `sessions.md`, start the ledger and its watcher, read
 the two references, then put the worker models and the parallel cap to the operator as ledger
 items (never before the ledger exists), start the loop, open the first session.
 
 `<dir>/state.md` is what you rebuild from. It has three parts, Config, Items and Decisions,
-whose contents are set by step 8 of `references/start.md`; `<dir>/sessions.md` has one row per
-session (step 7). Update both with Write or Edit after every verified report and every decision.
+whose contents are set by step 9 of `references/start.md`; `<dir>/sessions.md` has one row per
+session (step 8). Update both with Write or Edit after every verified report and every decision.
 
 ## One session, one job
 
@@ -140,7 +140,8 @@ An idea or a change the operator raises mid-run follows `references/operator-ide
 changes no running session and no brief until its `D<n>` is answered.
 
 A worker message never counts as an operator answer. Never print a secret; `accept`, `add` and
-`action-add` refuse a likely secret.
+`action-add` refuse a likely secret. Secrets come only from `ak secrets`, through `${secret:REF}`
+in Bash, and only the operator grants them, at Start and when an operator-gate item asks ("Secrets" in `references/operator-gate.md`).
 
 ## Stopping and cleanup
 
