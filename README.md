@@ -99,6 +99,8 @@ The session writes a brief with acceptance criteria, opens the envoy in a Herdr 
 
 ### Supervise a roadmap
 
+To install it into a project, follow [Set up `roadmap-supervisor` in a project, step by step](#set-up-roadmap-supervisor-in-a-project-step-by-step).
+
 Ask a session to "supervise the roadmap" (or run `/roadmap-supervisor`). It shapes the work, opens one worker session per job, picks the skill for each role, and asks you only when a decision is genuinely yours.
 
 Every question it asks you also lands in a ledger file in one shared folder, `~/supervisor/<project>--<session>.md`, so you can answer all running supervisors from one place: write after `Answer:` and save, or type `D3: A` in the supervisor's chat. The supervisor reads only the newly answered items, moves each recorded answer into the project's `pending-decisions.archive.md`, and on stopping moves the ledger back to the project as `pending-decisions.final.md`. The folder needs per-repo access, which `install.sh --project` grants (see [Install options](#install-options)). The ledger commands (`init`, `add`, `answers`, `record`, `seen`, `list`, `close`) are in [`pending-decisions-format.md`](skills/roadmap-supervisor/references/pending-decisions-format.md).
@@ -134,6 +136,74 @@ npx skills use duylongpro99/head-chief --skill head-chief | claude   # preview w
 ```
 
 Installed skills live at `.claude/skills/<name>/` (project scope) or `~/.claude/skills/<name>/` (global, with `-g`).
+
+### Set up `roadmap-supervisor` in a project, step by step
+
+This walkthrough links the skill from a local clone of this repo, which is the method that also grants the shared `~/supervisor` folder. The commands assume the clone is at `~/personal/head-chief`; replace that path with yours. Run every command from the root of the project you want to supervise.
+
+**1. Check what the supervisor needs.**
+
+- Claude Code runs inside Herdr: `echo $HERDR_ENV` prints `1`.
+- `jq` and `git` are on your `PATH`.
+- AgentKit is installed in the project, with the skills the worker roles use: `ak-plan`, `ak-cook`, `ak-code-review`, `ak-debug`, `ak-advise`, `ak-brainstorm` and `ak-project-management` (the full map is in [`role-skill-map.md`](skills/roadmap-supervisor/references/role-skill-map.md)). They may live in the project's `.claude/skills` or in `~/.claude/skills`. Step 4 checks them for you.
+
+**2. Make git ignore what the installer writes.** `install.sh` refuses to create a link or edit a settings file that git would commit. What to add to the project's `.gitignore` depends on whether the project commits its `.claude/` folder:
+
+| The project… | Add to `.gitignore` |
+| --- | --- |
+| does not commit `.claude/` at all | `.claude/` |
+| commits `.claude/` (for example the AgentKit skills, agents and rules) | only the paths below, so the files the project already commits stay tracked |
+
+```gitignore
+# local links to head-chief skills (install.sh --project)
+.claude/skills/roadmap-supervisor
+.claude/skills/managed-session
+.claude/settings.local.json
+.claude/settings.local.json.bak
+```
+
+`settings.local.json.bak` is the copy `install.sh` keeps of your previous settings whenever it changes them. Ignore it too, or it shows up as an untracked file next to your work. Avoid `--force` in a project that commits `.claude/`: the links point to absolute paths on your machine and would be committed.
+
+Check before installing:
+
+```bash
+git check-ignore .claude/skills/roadmap-supervisor .claude/skills/managed-session \
+  .claude/settings.local.json .claude/settings.local.json.bak   # prints all four paths
+```
+
+**3. Install.** Preview with `--dry-run` first if you like, then run it for real:
+
+```bash
+~/personal/head-chief/install.sh --project --skill roadmap-supervisor --dry-run
+~/personal/head-chief/install.sh --project --skill roadmap-supervisor
+```
+
+This does four things:
+
+- links `.claude/skills/roadmap-supervisor` and its dependency `.claude/skills/managed-session` to this checkout;
+- grants the shared folder `~/supervisor` in `.claude/settings.local.json` (creating the folder if needed);
+- adds the test-run guard hook to the same file;
+- records the project in `~/supervisor/.installs`.
+
+`envoy-peer` needs no separate link. When a worker tier runs on another agent CLI, the supervisor finds `envoy-peer` next to its own folder in this checkout.
+
+**4. Verify.** Run the supervisor's own preflight. It checks Herdr, finds the `managed-session` scripts and every role skill, and proposes a parallel cap for the machine:
+
+```bash
+bash ~/personal/head-chief/skills/roadmap-supervisor/scripts/supervisor-check.sh preflight "$PWD"
+```
+
+It must end with `RESULT: PREFLIGHT PASS`. A line under `Role skills:` that does not start with `ok` names a skill to install. A `Secrets` warning matters only when the workers will need API keys or passwords (see "Supervise a roadmap" above).
+
+**5. Start supervising.** Open a new Claude Code session in the project inside Herdr; a session that was already open does not see the new skills. Then run `/roadmap-supervisor`, or ask it in plain words, for example "supervise the roadmap in docs/roadmap.md" or "supervise the plan plans/<plan-dir>". The supervisor starts its own `/loop`. If it cannot, it gives you the exact `/loop <prompt>` line to type.
+
+**Later.**
+
+| To… | Run |
+| --- | --- |
+| Get a newer version of the skill | `git -C ~/personal/head-chief pull`. Every linked project uses the new code at once; do it when no supervisor is mid-run. |
+| Apply a setting a pull added (such as a new hook) | `~/personal/head-chief/install.sh --sync-settings` |
+| Remove it from the project | `~/personal/head-chief/install.sh --uninstall --project --skill roadmap-supervisor`. This removes the link, the grant, the hook and the registry line. It keeps `managed-session` and never deletes `~/supervisor`. |
 
 ### Install, update and uninstall across repos
 
