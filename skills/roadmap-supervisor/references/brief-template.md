@@ -62,12 +62,20 @@ Rules
   and branch.>
 - No GitHub unless stated. Stop every process you start (<pgrep check>). Start no second
   heavy command while one of yours is running.
-- Never print a secret. Read a Keychain or env value only into a variable inside the command
-  that uses it; never run `security ... -w`, `printenv`, `echo` or `cat` on a secret alone,
-  and never `set -x`. Check that an item exists with its output sent to `/dev/null`. Pass a
-  value to a tool through stdin or a `umask 077` temp file removed in the same command. No
-  value in a commit, report or message. If one was printed anyway, say in your report where
-  and which item (never the value), so the operator can rotate it.
+- Use a secret only through `${secret:<REF>}` as an env prefix before the command that needs
+  it, for example `<VAR>=${secret:<REF>} <heavy-run.sh> -c '<test>'`, never inside the quotes
+  of `-c`; the refs of this brief: <REFs, or none>. Anywhere else in a Bash command (a
+  heredoc, `echo`, `git commit -m`, a message), name the ref bare: the hook reads the whole
+  command and puts the value in. If you work in a git worktree, run `<supervisor-check.sh> secrets-marker <worktree
+  path>` once after creating it, and never commit `.agentkit/`. If a command is refused
+  (`SECRETS BLOCK`), send <supervisor-name> the ref and the reason the hook gave, and keep
+  working on what is not blocked; never run `ak secrets grant`, `approve` or `trust`.
+- Never print a secret: no `ak secrets get --reveal`, `ak secrets resolve`, `ak secrets
+  run`, `security ... -w`, `export`, `printenv`, `echo` or `cat` on one, no `set -x`, no
+  `.env` or temp file holding a value, and never open, `cat`, `grep` or `cut` a `.env*`
+  file. Write docs or a report that must show the reference form with Write or Edit. No value in a commit,
+  report or message. If one was printed anyway, say in your report where and which ref
+  (never the value), so the operator can rotate it.
 - Do not wait on interactive questions. Send them to <supervisor-name> with SendMessage,
   with your recommendation, and keep working on anything not blocked.
 - Do not write, create or delete anything under <supervisor-dir> (the whole supervisor

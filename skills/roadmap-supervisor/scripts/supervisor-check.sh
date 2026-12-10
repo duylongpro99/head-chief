@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # supervisor-check.sh — the mechanical checks of a roadmap supervisor, without calling any model.
 #
-#   supervisor-check.sh preflight <project path> [--test '<command>']
+#   supervisor-check.sh preflight <project path> [--test '<command>'] [--secrets '<REF>...']
 #   supervisor-check.sh setup  <dir> --repo <path> --main <branch> [--test '<command>']
+#   supervisor-check.sh grant-script <dir> --ttl <ttl> <REF>...
+#   supervisor-check.sh secrets-marker <worktree path>
 #   supervisor-check.sh resume <dir>
 #   supervisor-check.sh accept <dir> <item> <sha> [--merge] [--also <sha>]... [--running <sha>]...
 #                              [--scope <path-or-glob>]... [--allow-dirty <path-or-glob>]...
@@ -27,14 +29,32 @@
 #   and no narrower allowRead entry reopens it: worker sessions could not run heavy-run.sh or
 #   the tests (exit 126). The narrower path wins; a deny wins a tie. It warns when no PreToolUse
 #   hook in the project settings runs test-run-guard.py (see references/test-run-guard.md).
-#   Exits 1 only when the project folder, Herdr or a script is missing, or the sandbox blocks
-#   one; a missing role skill or guard hook is a warning.
+#   It prints a "Secrets:" block: the ak binary, whether the project wires the secrets-inject
+#   hook (.claude/hooks/secrets-inject.cjs named in .claude/settings.json or settings.local.json),
+#   whether it is an AK project (.agentkit/ownership.json: without it ak looks secrets up in the
+#   shared default slot, which a --repo grant does not cover), and the claude pin of `ak secrets
+#   trust claude` (ok, unpinned, or stale: no pinned binary is the claude on PATH, by path and
+#   hash), and whether AGENTKIT_SECRETS_INJECT_AUTO_ALLOW=1 (without it each command that uses a
+#   secret waits at a permission prompt; a WARN with --secrets). Without --secrets a problem there is a WARN. With --secrets '<REF> <REF>' each one is a
+#   FAIL, and so is each ref missing from `ak secrets list`; grants are not checked (only a real
+#   run can tell). Refs are upper case: [A-Z][A-Z0-9_]*.
+#   Exits 1 only when the project folder, Herdr or a script is missing, the sandbox blocks
+#   one, or --secrets finds a problem; a missing role skill or guard hook is a warning.
+# grant-script: run after setup. Writes <dir>/grant-secrets.sh (mode 700, no value in it) for the
+#   operator to run in a terminal of their own: a cd to the repository, then one
+#   `ak secrets grant <REF> --agent claude --repo --ttl <ttl>` per ref. <ttl> is a number and
+#   h, d or w (12h, 7d, 2w). It refuses a ref `ak secrets list` does not have yet. It never runs
+#   the file: only the operator grants. Run it again with the full list whenever Config Secrets changes.
+# secrets-marker: run in a new git worktree that will use secrets. Copies .agentkit/ownership.json
+#   from the main checkout when the worktree has none, so ak looks its secrets up in the
+#   repository's slot. When git would show .agentkit/ there, it adds /.agentkit/ to the repository's
+#   local info/exclude, so `git worktree remove` still works. Never commit that file.
 # setup: run once at Start. Writes <dir>/.check/conf (repository, main branch, test command),
 #   and, only when they do not exist yet, <dir>/.check/status-baseline (`git status
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 #   It also writes <dir>/.gitignore when missing, so this machine's run state (.check/,
-#   .pending-state/, ledger.path, accepted.tsv, permission-suggestions.json, and the raw
+#   .pending-state/, ledger.path, accepted.tsv, permission-suggestions.json, grant-secrets.sh, and the raw
 #   questions/, ideas/, actions/, reports/ files) stays out of git while the Markdown
 #   records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) can be committed.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
@@ -267,11 +287,142 @@ sys.exit(min(fails, 1))
 PY
 }
 
+# A secret ref as this skill names them: <PROJECT>_<KEY>, upper case.
+valid_ref() { [[ "$1" =~ ^[A-Z][A-Z0-9_]*$ ]]; }
+
+# secrets_check <project> <strict 0|1> <ref>...: prints the "Secrets:" block. Each problem is a
+# FAIL with its fix when strict, else one WARN in all. Exits 1 on a FAIL. Never reads a value:
+# only `ak secrets trust claude` and `ak secrets list`, which print metadata.
+secrets_check() {
+  python3 -I - "$@" <<'PY'
+import hashlib, json, os, shutil, subprocess, sys
+sys.excepthook = lambda *_: (sys.stdout.flush(), os._exit(3))
+proj, strict, refs = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
+problems = []  # (short name, FAIL text with its fix)
+print("Secrets:")
+ak = shutil.which("ak")
+print(f"  ak: {ak or 'missing'}")
+if not ak:
+    problems.append(("ak missing", "ak is not on PATH, so nothing resolves secret references. Fix (operator): install AgentKit"))
+
+def read(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+hook_file = os.path.isfile(os.path.join(proj, ".claude", "hooks", "secrets-inject.cjs"))
+home = os.environ.get("SUPERVISOR_CHECK_HOME") or os.path.expanduser("~")
+wired = any("secrets-inject.cjs" in read(p) for p in (os.path.join(proj, ".claude", "settings.json"),
+            os.path.join(proj, ".claude", "settings.local.json"), os.path.join(home, ".claude", "settings.json")))
+if hook_file and wired:
+    print("  hook: ok")
+else:
+    why = "not wired in .claude/settings.json, settings.local.json or ~/.claude/settings.json" if hook_file else "no .claude/hooks/secrets-inject.cjs"
+    print(f"  hook: missing ({why})")
+    problems.append(("hook missing", f"the secrets-inject hook is not ready in {proj} ({why}), so secret references in "
+                     "Bash commands are not replaced. Fix (operator): run `ak init` or `ak update` in the project, "
+                     "or wire .claude/hooks/secrets-inject.cjs for Bash in .claude/settings.json"))
+
+if os.path.isfile(os.path.join(proj, ".agentkit", "ownership.json")):
+    print("  ak project: ok")
+else:
+    print("  ak project: missing (no .agentkit/ownership.json)")
+    problems.append(("not an AK project", f"{proj} has no .agentkit/ownership.json, so ak looks its secrets up in the "
+                     "shared default slot and a --repo grant does not cover it. Fix: in a worktree, run "
+                     "supervisor-check.sh secrets-marker <worktree>; in a main checkout, run `ak init` (operator)"))
+
+def ak_data(*args):
+    r = subprocess.run([ak, *args, "--json"], capture_output=True, text=True, timeout=60)
+    return json.loads(r.stdout).get("data") if r.returncode == 0 else None
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return "sha256:" + h.hexdigest()
+
+repin = ("Fix (operator, in a terminal of their own): ak secrets trust claude --refresh, then run "
+         "<dir>/grant-secrets.sh again (grants follow the pinned binary)")
+if ak:
+    try:
+        t = ak_data("secrets", "trust", "claude")
+    except Exception:
+        t = None
+    claude = shutil.which("claude")
+    if not isinstance(t, dict):
+        pin = "unknown (ak secrets trust claude failed)"
+    elif not t.get("pinned"):
+        pin = "unpinned"
+    elif not claude:
+        pin = "unknown (claude is not on PATH)"
+    else:
+        real = os.path.realpath(claude)
+        bins = [b for b in (t.get("binaries") or [t]) if isinstance(b, dict) and b.get("path")]
+        same = [b for b in bins if os.path.realpath(b["path"]) == real]
+        if not same:
+            pin = f"stale (pinned {', '.join(b['path'] for b in bins) or 'nothing'}; claude on PATH is {real})"
+        elif all(str(b.get("fingerprint", "")).startswith("sha256:") for b in same) and sha256(real) not in [b["fingerprint"] for b in same]:
+            pin = f"stale ({real} changed since it was pinned)"
+        else:
+            pin = "ok"
+    print(f"  claude pin: {pin}")
+    if pin == "unpinned":
+        problems.append(("claude unpinned", f"claude is not pinned, so ak refuses every grant and lookup for it. {repin}"))
+    elif pin != "ok":
+        problems.append(("claude pin " + pin.split(" ")[0], f"claude pin is {pin}: Claude Code was updated or moved, and "
+                         f"grants made for the old binary no longer apply. {repin}"))
+
+if refs:
+    try:
+        stored = {e.get("ref") for e in (ak_data("secrets", "list") or []) if isinstance(e, dict)} if ak else None
+    except Exception:
+        stored = None
+    if not ak:
+        print("  refs: unknown (no ak)")
+    elif stored is None:
+        print("  refs: unknown (ak secrets list failed)")
+        problems.append(("refs unknown", "could not read `ak secrets list`, so the refs are unchecked. Fix: run ak secrets list and read its error"))
+    else:
+        print("  refs: " + ", ".join(f"{r} {'ok' if r in stored else 'MISSING'}" for r in refs))
+        for r in refs:
+            if r not in stored:
+                problems.append((f"{r} missing", f"ref {r} is not stored. Fix: `ak secrets set {r}` (operator), "
+                                 "or import the project's .env as step 7 of references/start.md says"))
+else:
+    print("  refs: none named (pass --secrets '<REF>...' to check them and fail on any problem)")
+
+# The hook asks for a permission prompt on every command it put a value in, even under
+# --dangerously-skip-permissions, unless the operator opted in from their own environment.
+auto = os.environ.get("AGENTKIT_SECRETS_INJECT_AUTO_ALLOW") == "1"
+print(f"  auto-allow: {'on' if auto else 'off'} (AGENTKIT_SECRETS_INJECT_AUTO_ALLOW in this environment)")
+if strict:
+    for _, text in problems:
+        print(f"FAIL: secrets: {text}")
+    if not auto:
+        print("WARN: secrets: AGENTKIT_SECRETS_INJECT_AUTO_ALLOW is not 1 here, so each command that uses a secret "
+              "waits at a permission prompt in its pane, even under --dangerously-skip-permissions. For unattended "
+              "workers the operator adds `export AGENTKIT_SECRETS_INJECT_AUTO_ALLOW=1` to the shell profile Herdr "
+              "sessions start from; only panes started after that get it (restarting Herdr closes every running pane)")
+elif problems:
+    print(f"WARN: secrets not ready here ({', '.join(p[0] for p in problems)}); this matters only when workers need "
+          "secrets: see the Secrets section of references/operator-gate.md")
+sys.exit(1 if strict and problems else 0)
+PY
+}
+
 cmd_preflight() {
   local proj="$DIR" fails=0 ms="" d s name map="$HERE/../references/role-skill-map.md" cores gb cap test="" prog progs=()
+  local strict=0 refs=() r
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --test) [ "$#" -ge 2 ] || die "preflight: --test needs a value"; test="$2"; shift 2 ;;
+      --secrets)
+        [ "$#" -ge 2 ] || die "preflight: --secrets needs a value"
+        set -f; for r in $2; do refs+=("$r"); done; set +f
+        [ "${#refs[@]}" -ge 1 ] || die "preflight: --secrets needs at least one ref"
+        for r in "${refs[@]}"; do valid_ref "$r" || die "preflight: bad ref name '$r': use upper case letters, digits and _ (<PROJECT>_<KEY>)"; done
+        strict=1; shift 2 ;;
       *) die "preflight: unknown argument $1" ;;
     esac
   done
@@ -325,6 +476,13 @@ cmd_preflight() {
     1) fails=1 ;;
     *) echo "WARN: sandbox check skipped: python3 failed or is missing; check the project's sandbox settings by hand" ;;
   esac
+  secrets_check "$proj" "$strict" ${refs[@]+"${refs[@]}"}
+  case "$?" in
+    0) ;;
+    1) fails=1 ;;
+    *) if [ "$strict" -eq 1 ]; then echo "FAIL: secrets check failed: python3 failed or is missing"; fails=1
+       else echo "WARN: secrets check skipped: python3 failed or is missing"; fi ;;
+  esac
   echo "Role skills:"
   for name in $(grep -oE '`/[A-Za-z0-9_-]+`' "$map" | tr -d '`/' | awk '!seen[$0]++'); do
     if d="$(skill_dir "$proj" "$name")"; then echo "  ok $name ($d)"
@@ -344,6 +502,7 @@ write_run_gitignore() {
 ledger.path
 accepted.tsv
 permission-suggestions.json
+grant-secrets.sh
 questions/
 ideas/
 actions/
@@ -366,6 +525,9 @@ cmd_setup() {
   repo="$(cd "$repo" && pwd -P)"
   git -C "$repo" rev-parse --verify -q "$main^{commit}" > /dev/null || die "setup: branch $main not found in $repo"
   case "$test" in *$'\n'*) die "setup: the test command must be one line" ;; esac
+  # A reference here would be saved in conf and printed by resume; the secret env goes before
+  # the wrapper (`<VAR>=<reference> supervisor-check.sh accept ...`), never into the command.
+  case "$test" in *'{secret:'*) die "setup: the test command must not hold a secret reference; put the secret env before the command that runs it (Config \"Test env\", references/operator-gate.md \"Secrets\")" ;; esac
   mkdir -p "$CHECK"
   [ -f "$DIR/.gitignore" ] || write_run_gitignore
   if [ "$have_test" -eq 0 ] && [ -f "$CHECK/conf" ]; then test="$(sed -n 's/^test=//p' "$CHECK/conf")"; fi
@@ -429,7 +591,7 @@ cmd_resume() {
     echo "${line:-loop: not recorded in state.md Config}"
     if printf '%s\n' "$config" | grep -q 'TBD'; then
       echo "state.md Config: has TBD value(s)"
-      add_do "Settle the TBD values: steps 14 to 19 of references/start.md. Open no session before that."
+      add_do "Settle the TBD values: step 7 (Secrets check) and steps 15 to 20 of references/start.md. Open no session before that."
     fi
     # Runs started before preflight printed a session directory have none in Config.
     if ! printf '%s\n' "$config" | grep -qi 'session dir'; then
@@ -761,9 +923,74 @@ cmd_confirm() {
 
 cmd_accepted() { [ -s "$DIR/accepted.tsv" ] && cat "$DIR/accepted.tsv"; return 0; }
 
+cmd_grant_script() {
+  local ttl="" refs=() r out
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --ttl) [ "$#" -ge 2 ] || die "grant-script: --ttl needs a value"; ttl="$2"; shift 2 ;;
+      -*) die "grant-script: unknown argument $1" ;;
+      *) valid_ref "$1" || die "grant-script: bad ref name '$1': use upper case letters, digits and _ (<PROJECT>_<KEY>)"
+         refs+=("$1"); shift ;;
+    esac
+  done
+  [[ "$ttl" =~ ^[1-9][0-9]*[hdw]$ ]] || die "grant-script: --ttl must be a number and h, d or w (12h, 7d, 2w)"
+  [ "${#refs[@]}" -ge 1 ] || die "usage: grant-script <dir> --ttl <ttl> <REF>..."
+  load_conf
+  # A grant for a ref that is not stored yet would stop the file at that line: refuse it now.
+  if command -v ak > /dev/null 2>&1; then
+    local stored missing=()
+    stored="$(ak secrets list --json 2>/dev/null | python3 -I -c 'import json, sys
+for e in json.load(sys.stdin).get("data") or []:
+    print(e.get("ref", ""))' 2>/dev/null)" || die "grant-script: could not read ak secrets list"
+    for r in "${refs[@]}"; do printf '%s\n' "$stored" | grep -qxF -- "$r" || missing+=("$r"); done
+    [ "${#missing[@]}" -eq 0 ] || die "grant-script: not stored yet: ${missing[*]}; store them first (ak secrets set, or the import of step 7 of references/start.md)"
+  else
+    die "grant-script: ak is not on PATH"
+  fi
+  out="$DIR/grant-secrets.sh"
+  (
+    umask 077
+    {
+      echo '#!/usr/bin/env bash'
+      echo '# Written by roadmap-supervisor (supervisor-check.sh grant-script). Run it yourself, in a'
+      echo '# terminal of your own: ak refuses a grant that a coding agent runs. It lets the pinned claude'
+      echo "# binary read these refs in every git worktree of the repository for $ttl. No value is in it."
+      echo 'set -euo pipefail'
+      printf 'cd %q\n' "$REPO"
+      for r in "${refs[@]}"; do printf 'ak secrets grant %s --agent claude --repo --ttl %s\n' "$r" "$ttl"; done
+    } > "$out.tmp" && chmod 700 "$out.tmp" && mv -f "$out.tmp" "$out"
+  ) || die "grant-script: could not write $out"
+  echo "supervisor-check: wrote $out with ${#refs[@]} grant(s) for $ttl; not run."
+  echo "  Operator action: run  bash $(q "$out")  in a terminal of their own."
+}
+
+cmd_secrets_marker() {
+  local top first bare main src dst exclude
+  top="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null)" || die "secrets-marker: not a git worktree: $DIR"
+  top="$(cd "$top" && pwd -P)"
+  # The first entry of `git worktree list` is the main worktree; in a bare repository it has no checkout.
+  first="$(git -C "$top" worktree list --porcelain | sed -n '1s/^worktree //p')"
+  bare="$(git -C "$top" worktree list --porcelain | awk 'NR > 1 && /^$/ { exit } /^bare$/ { print "bare" }')"
+  [ -z "$bare" ] || { echo "supervisor-check: FAIL: the repository is bare, so there is no main checkout to copy the AK marker from; copy .agentkit/ownership.json from the project's AK checkout into $top/.agentkit/ by hand" >&2; exit 1; }
+  main="$(cd "$first" 2>/dev/null && pwd -P)" || die "secrets-marker: main worktree not found: $first"
+  if [ "$top" = "$main" ]; then echo "supervisor-check: $top is the main checkout; nothing to copy"; return 0; fi
+  src="$main/.agentkit/ownership.json"; dst="$top/.agentkit/ownership.json"
+  [ -f "$src" ] || { echo "supervisor-check: FAIL: $main has no .agentkit/ownership.json; it is not an AK project, so ak cannot scope its secrets (operator: ak init)" >&2; exit 1; }
+  if [ -f "$dst" ]; then echo "supervisor-check: $dst already exists"
+  else mkdir -p "$top/.agentkit" && cp "$src" "$dst" || die "secrets-marker: could not copy to $dst"; echo "supervisor-check: copied $src to $dst"; fi
+  # Untracked, it would block `git worktree remove` and tempt a `git add -A`: exclude it locally.
+  if [ -n "$(git -C "$top" status --porcelain -- .agentkit 2>/dev/null)" ]; then
+    exclude="$(cd "$top" && git rev-parse --path-format=absolute --git-path info/exclude)"
+    mkdir -p "$(dirname "$exclude")" && printf '/.agentkit/\n' >> "$exclude" \
+      && echo "  added /.agentkit/ to $exclude (local to this machine, never committed)"
+  fi
+}
+
 case "$cmd" in
   preflight) cmd_preflight "$@" ;;
   setup) cmd_setup "$@" ;;
+  grant-script) cmd_grant_script "$@" ;;
+  secrets-marker) cmd_secrets_marker ;;
   resume) cmd_resume ;;
   accept) cmd_accept "$@" ;;
   confirm) cmd_confirm "$@" ;;
