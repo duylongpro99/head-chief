@@ -89,12 +89,23 @@ alive() {
   fi
   [ -n "$now" ] && { [ -z "$2" ] || [ "$now" = "$2" ]; }
 }
+# A waiter held back by its own --max-load marks its ticket, so that those behind it may pass;
+# it keeps its place for when the load falls.
+aside() { [ -e "$QUEUE/.load-$1" ]; }
+# my_place <tickets>: how many tickets up to and including ours are not standing aside.
+my_place() {
+  local t n=1
+  for t in $1; do
+    [ "$t" != "$ticket" ] || { echo "$n"; return; }
+    aside "$t" || n=$((n + 1))
+  done
+}
 # live_tickets: the tickets of processes that still wait, in order of arrival; others are removed.
 live_tickets() {
   local t
   for t in "$QUEUE"/[0-9]*; do
     [ -f "$t" ] || continue
-    if alive "${t##*-}" "$(cat "$t" 2>/dev/null)"; then echo "${t##*/}"; else rm -f "$t"; fi
+    if alive "${t##*-}" "$(cat "$t" 2>/dev/null)"; then echo "${t##*/}"; else rm -f "$t" "$QUEUE/.load-${t##*/}"; fi
   done
 }
 
@@ -117,6 +128,7 @@ case "$TIMEOUT" in *[!0-9]*|"") POLL="" ;; esac
 case "$POLL" in *[!0-9]*|"") echo "heavy-run: --timeout and HEAVY_RUN_POLL_SECONDS must be whole seconds" >&2; exit 2 ;; esac
 [ "$POLL" -ge 1 ] || POLL=1
 case "$MAXRUN" in *[!0-9]*|"") echo "heavy-run: --max-run must be whole seconds (0 for no limit)" >&2; exit 2 ;; esac
+MAXRUN=$((10#$MAXRUN))   # "08" is eight, not a broken octal number
 case "$MAXLOAD" in *[!0-9.]*|*.*.*|.) echo "heavy-run: --max-load must be a number" >&2; exit 2 ;; esac
 if [ "$mode" = line ]; then
   [ -n "$line" ] && [ "$#" -eq 0 ] || { usage >&2; exit 2; }
@@ -182,7 +194,7 @@ kill_tree() {
   # shellcheck disable=SC2046
   kill -TERM $(tree "$1") 2>/dev/null
 }
-leave_queue() { [ -z "$ticket" ] || rm -f "$QUEUE/$ticket"; ticket=""; }
+leave_queue() { [ -z "$ticket" ] || rm -f "$QUEUE/$ticket" "$QUEUE/.load-$ticket"; ticket=""; }
 release() { leave_queue; [ "$held" -eq 1 ] && [ "$(field pid)" = "$$" ] && rm -rf "$LOCK"; held=0; }
 on_signal() {
   [ -z "$limiter" ] || kill "$limiter" 2>/dev/null
@@ -260,14 +272,15 @@ write_ticket || { ticket=""; cannot; }
 waited=0; said=0; last=""; orphan=0
 while :; do
   tickets="$(live_tickets)"
-  place="$(printf '%s\n' "$tickets" | grep -nxF "$ticket" | cut -d: -f1)"
+  place="$(my_place "$tickets")"
   # Someone emptied the queue folder: take the same place again.
   if [ -z "$place" ]; then write_ticket || { ticket=""; cannot; }; place=1; tickets="$ticket"; fi
   count="$(printf '%s\n' "$tickets" | grep -c .)"
-  pid=""; why=""
-  if [ "$place" -eq 1 ] && [ ! -e "$LOCK" ] && load_high; then
+  pid=""; why=""; high=0
+  if load_high; then high=1; : > "$QUEUE/.load-$ticket"; elif [ -n "$MAXLOAD" ]; then rm -f "$QUEUE/.load-$ticket"; fi
+  if [ "$place" -eq 1 ] && [ ! -e "$LOCK" ] && [ "$high" -eq 1 ]; then
     why="load"
-  elif [ "$place" -eq 1 ] && mkdir "$LOCK" 2>/dev/null; then
+  elif [ "$place" -eq 1 ] && [ "$high" -eq 0 ] && mkdir "$LOCK" 2>/dev/null; then
     printf 'pid=%s\npidstart=%s\nsince=%s\nepoch=%s\ncwd=%s\ncmd=%s\n' "$$" "$(started "$$")" "$(date '+%Y-%m-%d %H:%M:%S')" "$(date +%s)" "$PWD" "$shown" > "$LOCK/owner" 2>/dev/null
     # Another waiter may have removed the folder before the owner file was written: try again.
     if [ "$(field pid)" = "$$" ]; then held=1; leave_queue; break; fi
@@ -281,8 +294,9 @@ while :; do
     fi
   fi
   if [ "$waited" -ge "$TIMEOUT" ]; then
+    if [ -n "$pid" ]; then state="PID $pid still holds the lock $LOCK"; else state="the lock $LOCK is free, but others come first"; fi
     if [ "$why" = load ]; then echo "heavy-run: gave up after ${waited}s; the 1-minute load is $(load_now), not below $MAXLOAD (--max-load). Report this; do not run the command without the lock." >&2
-    else echo "heavy-run: gave up after ${waited}s; PID ${pid:-?} still holds the lock $LOCK. This run was at place $place of $count in the queue. Report this; do not run the command without the lock." >&2; fi
+    else echo "heavy-run: gave up after ${waited}s; $state. This run was at place $place of $count in the queue. Report this; do not run the command without the lock." >&2; fi
     exit 75
   fi
   if [ "$why" = load ] || [ -n "$pid" ]; then

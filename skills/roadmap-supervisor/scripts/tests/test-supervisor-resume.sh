@@ -60,6 +60,27 @@ sed -i.bak 's/| running |/| stopped |/' "$D/sessions.md"; run "$CHECK" resume "$
 config sup-a paused; run "$CHECK" resume "$D"; run "$CHECK" resume "$D"
 if [ "$a" -ne 0 ] && short && has 'schedule no wake-up'; then ok "$name"; else fail "$name" "a=$a $OUT"; fi
 
+t "resume is not short while only an operator-led session runs"
+calm led; sed -i.bak 's/| running |/| running, operator-led |/' "$D/sessions.md"; run "$CHECK" resume "$D"; run "$CHECK" resume "$D"
+if ! short; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "the short form asks for gh pr view while an item waits for the operator's merge"
+calm merge; echo '| M2 | waiting on operator merge (A1) |' >> "$D/state.md"; run "$CHECK" resume "$D"; first="$OUT"; run "$CHECK" resume "$D"
+if grep -q 'gh pr view' <<< "$first" && short && has 'gh pr view'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "resume shows a running row the watcher cannot read"
+calm unread; sed -i.bak 's/| cook |/| M4 cook |/' "$D/sessions.md"; run "$CHECK" resume "$D"; run "$CHECK" resume "$D"
+if ! short && has 'unreadable M4_cook'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "resume says why when the main branch in its settings is gone, and leaves no file behind"
+calm nomain; sed -i.bak 's/^main=.*/main=trunk/' "$D/.check/conf"; mkdir -p "$ROOT/tmp-nomain"
+OUT="$(TMPDIR="$ROOT/tmp-nomain" "$CHECK" resume "$D" 2>&1)"; RC=$?
+if [ "$RC" -ne 0 ] && has 'branch trunk not found' && has 'now: ' && [ -z "$(ls -A "$ROOT/tmp-nomain")" ]; then ok "$name"; else fail "$name" "rc=$RC $OUT"; fi
+
+t "resume finds an open pane in a long pane list"
+calm longlist; { echo 'W:p2 cook'; awk 'BEGIN { for (i = 0; i < 4000; i++) print "X:p" i " some other pane" }'; } > "$HERDR_STUB_PANES"; run "$CHECK" resume "$D"
+if has 'pane W:p2: open'; then ok "$name"; else fail "$name" "$OUT"; fi
+
 t "resume asks for the worker watcher when a session runs without one, and prints its events"
 calm watcher; kill "$(cat "$D/.worker-watch/pid")"; rm -rf "$D/.worker-watch"; agent blocked; run "$CHECK" resume "$D"; run "$CHECK" resume "$D"
 if has 'worker watcher: off' && has 'worker-watch: blocked cook W:p2' && has "worker-watch.sh watch $D" && ! short; then ok "$name"; else fail "$name" "$OUT"; fi
@@ -75,6 +96,10 @@ if printf '%s' "$a" | grep -q 'machine: slept since the last resume.*after 60 mi
 t "resume says when this session's name is not the one in Config"
 calm named; config 'old-name (since the reboot; before that sup-a)' running; run "$CHECK" resume "$D"
 if has 'this session: sup-a (Config says old-name)' && has 'write the new name into Config'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "text after this session's name in Config is not part of the name"
+bad=""; calm names; for n in 'sup-a, pane W:p1' 'sup-a (pane W:p1)' 'sup-a — pane W:p1' '`sup-a`; W:p1'; do config "$n" running; run "$CHECK" resume "$D"; ! has 'is now named' || bad="$bad [$n]"; done
+if [ -z "$bad" ]; then ok "$name"; else fail "$name" "$bad"; fi
 
 t "resume warns when this session and a worker run in different permission modes"
 calm modes; transcript sid-sup auto; run "$CHECK" resume "$D"

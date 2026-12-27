@@ -706,11 +706,14 @@ cmd_setup() {
 }
 
 cmd_resume() {
-  local full=0 body rc=0 fp="" last=""
+  local full=0 body rc=0 fp="" last="" pr=""
   case "${1:-}" in "") ;; --full) full=1 ;; *) die "resume: unknown argument $1" ;; esac
   body="$(mktemp "${TMPDIR:-/tmp}/supervisor-resume.XXXXXX")" || die "resume: no temporary file"
+  # A die inside resume_body ends the script: what it printed so far must still come out. The
+  # trap then still has resume_body's output, the file itself, so it writes to a copy of stdout.
+  exec 3>&1; RS_BODY="$body"; trap 'cat "$RS_BODY" >&3; rm -f "$RS_BODY"' EXIT
   # Not a subshell: resume_body leaves what the short form needs in the RS_* variables.
-  RS_NOW="$(date +%s)" RS_URGENT=0 RS_RUNNING=0 RS_PAUSED=0 RS_FACTS="" RS_LOAD="" RS_CLOCK="" RS_WATCHER=""
+  RS_NOW="$(date +%s)" RS_URGENT=0 RS_RUNNING=0 RS_PAUSED=0 RS_FACTS="" RS_LOAD="" RS_CLOCK="" RS_WATCHER="" RS_MERGE=0
   resume_body > "$body" 2>&1 || rc=$?
   if [ -d "$CHECK" ]; then
     fp="$({ printf '%s\n' "$RS_FACTS"; for f in "$DIR/sessions.md" "$DIR/operator-actions.md" "$DIR/accepted.tsv" "$(cat "$DIR/ledger.path" 2>/dev/null)"; do
@@ -725,12 +728,14 @@ cmd_resume() {
     echo "$RS_LOAD"
     echo "$RS_RUNNING session(s) running; worker watcher: $RS_WATCHER"
     echo "$RS_CLOCK"
-    if [ "$RS_PAUSED" -eq 1 ]; then echo "Next: handle the message or watcher exit that woke you, if any. Otherwise the loop is paused: schedule no wake-up and end the turn."
-    else echo "Next: handle the message or watcher exit that woke you, if any. Otherwise read no pane, send nothing, schedule the next wake-up in 3600 s (about $(at $((RS_NOW + 3600)) "$RS_TZ" | cut -d' ' -f2)) with noop: true, and end the turn."; fi
+    [ "$RS_MERGE" -eq 0 ] || pr=" An item waits for the operator to merge its pull request: look with gh pr view (\"A pull request the operator merges\")."
+    if [ "$RS_PAUSED" -eq 1 ]; then echo "Next: handle the message or watcher exit that woke you, if any.$pr Otherwise the loop is paused: schedule no wake-up and end the turn."
+    else echo "Next: handle the message or watcher exit that woke you, if any.$pr Otherwise read no pane, send nothing, schedule the next wake-up in 3600 s (about $(at $((RS_NOW + 3600)) "$RS_TZ" | cut -d' ' -f2)) with noop: true, and end the turn."; fi
     "$PW" line "$DIR" 2>/dev/null | head -n 1
   else
     cat "$body"
   fi
+  trap - EXIT; exec 3>&-
   rm -f "$body"
   return "$rc"
 }
@@ -823,25 +828,29 @@ resume_body() {
     [ -n "$config" ] || { echo "state.md: no \"## Config\" heading; reading the whole file"; config="$(cat "$DIR/state.md")"; }
     line="$(printf '%s\n' "$config" | tr '[:upper:]' '[:lower:]' | grep -oE 'loop( state)?: *(running|paused)' | tail -n 1 | sed -E 's/^loop( state)?: */loop: /')"
     echo "${line:-loop: not recorded in state.md Config}"
-    if printf '%s\n' "$config" | grep -q 'TBD'; then
+    if grep -q 'TBD' <<< "$config"; then
       echo "state.md Config: has TBD value(s)"
       add_do "Settle the TBD values: step 7 (Secrets check) and steps 15 to 20 of references/start.md. Open no session before that."
     fi
     # Runs started before preflight printed a session directory have none in Config.
-    if ! printf '%s\n' "$config" | grep -qi 'session dir'; then
+    if ! grep -qi 'session dir' <<< "$config"; then
       echo "state.md Config: no session dir"
       add_do "Config has no session dir: run $(q "$SELF") preflight <project path> and write its Session directory into Config before you open a session."
     fi
     # Runs started before heavy-run.sh existed have no path for it in Config.
-    if ! printf '%s\n' "$config" | grep -q 'heavy-run\.sh'; then
+    if ! grep -q 'heavy-run\.sh' <<< "$config"; then
       echo "state.md Config: no heavy-run.sh path"
       add_do "Config has no heavy-run.sh path: run $(q "$SELF") preflight <project path> and write its heavy-run.sh path and Machine line into Config; every brief runs the full test suite through it."
     fi
     [ "$line" != "loop: paused" ] || RS_PAUSED=1
+    if awk '/^## / { on = ($0 ~ /^## Items/) } on && /waiting on operator merge/ { f = 1 } END { exit !f }' "$DIR/state.md"; then
+      RS_MERGE=1
+      add_step "An item waits for the operator to merge its pull request: look with gh pr view and follow \"A pull request the operator merges\" in the reference."
+    fi
     # Workers address messages to the name in their brief; a reopened session may have another.
     local named me mode other
     me="$(printf '%s\n' "$facts" | awk -F'\t' '$1 == "self" { print $2 }')"; mode="$(printf '%s\n' "$facts" | awk -F'\t' '$1 == "self" { print $3 }')"
-    named="$(printf '%s\n' "$config" | grep -iE "this session('s name)?: " | head -n 1 | sed -E 's/^[^:]*: *//; s/ *[(;].*$//; s/[`*]//g')"
+    named="$(printf '%s\n' "$config" | grep -iE "this session('s name)?: " | head -n 1 | sed -E 's/^[^:]*: *//; s/[(;,].*$//; s/ +(—|–|-) .*$//; s/[`*]//g; s/ +$//')"
     if [ -n "$named" ] && [ -n "$me" ] && [ "$me" != "-" ] && [ "$named" != "$me" ]; then
       echo "this session: $me (Config says $named)"
       add_do "This session is now named \"$me\", but Config says \"$named\": write the new name into Config. A worker whose brief asks for a SendMessage cannot reach you: tell it, with herdr agent prompt, to write its report to $DIR/reports/<its name>.txt."
@@ -857,7 +866,8 @@ resume_body() {
   local rows="" have_panes=0
   # A row is running when one of its cells starts with "running" (the status column).
   [ -f "$DIR/sessions.md" ] && rows="$(awk -F'|' '{ for (i = 1; i <= NF; i++) { c = $i; gsub(/^[ \t]+|[ \t]+$/, "", c); if (c ~ /^running/) { print; next } } }' "$DIR/sessions.md")"
-  RS_RUNNING="$(printf '%s\n' "$rows" | grep -c .)"
+  # An operator-led session is not the supervisor's work, so it does not count as running.
+  RS_RUNNING="$(grep -v 'operator-led' <<< "$rows" | grep -c .)"
   if [ -n "$rows" ]; then
     if command -v herdr > /dev/null 2>&1 && panes="$(herdr pane list 2>/dev/null)" && [ -n "$panes" ]; then have_panes=1; fi
     [ "$have_panes" -eq 1 ] || echo "  (herdr pane list is unavailable: check each pane yourself with herdr agent get <pane>)"
@@ -866,7 +876,7 @@ resume_body() {
       [ "$have_panes" -eq 1 ] || continue
       pane="$(printf '%s\n' "$line" | grep -oE '[A-Za-z0-9]+:p[A-Za-z0-9]+' | head -n 1)"
       [ -n "$pane" ] || continue
-      if printf '%s\n' "$panes" | grep -qwF -- "$pane"; then echo "    pane $pane: open"
+      if grep -qwF -- "$pane" <<< "$panes"; then echo "    pane $pane: open"
       else
         echo "    pane $pane: NOT in herdr pane list"
         add_do "Check pane $pane with herdr agent get. If it is gone, follow \"Gone, or cannot continue\" in the reference."

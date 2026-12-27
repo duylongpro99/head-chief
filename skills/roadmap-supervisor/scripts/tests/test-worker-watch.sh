@@ -168,7 +168,18 @@ t "envoy, stopped and unreadable rows are not watched, and an operator-led row o
 new_case rows
 printf '| m-envoy | W:p8 | r | codex | /r/.envoy/runs/x | running | |\n| old | W:p7 | r | o | b | stopped | |\n| broken row | no pane | r | o | b | running | |\n' >> "$D/sessions.md"
 sed -i.bak 's/| running (/| running, operator-led (/' "$D/sessions.md"; check; a="$OUT"; report 605; check
-if printf '%s' "$a" | grep -q 'nothing to report (1 running)' && printf '%s' "$a" | grep -q 'cannot read this running row' && has 'report cook'; then ok "$name"; else fail "$name" "$OUT"; fi
+if printf '%s' "$a" | grep -q 'unreadable ' && ! printf '%s' "$a" | grep -qE '(ended|report) cook' && has 'report cook'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "a running row it cannot read is an event, not a silent skip"
+new_case unread; agent working; printf '| M4 cook | W:p2 | running |\n| nopane | - | running |\n' > "$D/sessions.md"; check
+if has 'unreadable M4_cook W:p2' && has 'unreadable nopane -' && ! has 'nothing to report'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "a dispatch time is read in the Config timezone, not the machine's"
+new_case zone; printf '## Config\n- timezone: Asia/Saigon\n' > "$D/state.md"
+stamp="$(TZ=Asia/Saigon loc 7200)"; sed -i.bak "s/dispatched [0-9: -]*/dispatched $stamp/" "$D/sessions.md"; report 605
+bad=""; for z in UTC Asia/Saigon America/New_York; do OUT="$(TZ=$z "$WW" check "$D" 2>&1)"; has 'report cook' || bad="$bad new:$z"; done
+report 10000; for z in UTC Asia/Saigon America/New_York; do OUT="$(TZ=$z "$WW" check "$D" 2>&1)"; ! has 'report cook' || bad="$bad old:$z"; done
+if [ -z "$bad" ]; then ok "$name"; else fail "$name" "$bad $OUT"; fi
 
 t "an unreadable transcript is a warning, and the report file still counts"
 new_case notrans; rm -f "$(T)"; report 60; check

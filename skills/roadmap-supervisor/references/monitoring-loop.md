@@ -21,6 +21,7 @@ Store this text in the Config part of `state.md`. Each wake-up passes it back un
 | Sessions working and `worker-watch.sh status <dir>` says `on`: its exit wakes you | 3600 | "fallback while M4-cook works" |
 | Sessions working, but the worker watcher cannot run (it dies at once, or no `python3`) | 1200–1800 | "no watcher; checking M4-cook by hand" |
 | A session waits for a usage limit to reset at a known time | until 2 minutes after it, at most 3600 | "limit of M4-cook resets 18:50" |
+| No session running and an item is `waiting on operator merge (A<n>)`: GitHub wakes nobody | 3600 | "PR 12 of M4 waits for its merge" |
 | Watching an external job with a known finish estimate | 540–900 | "task 4 of round 2 started 21:52; report ~22:05" |
 | A next step is ready but held back by a `(HIGH)` load line | 300–600 | "load HIGH; opening M3-cook waits" |
 | No session running (an `operator-led` one does not count) and every remaining item waits on an OPEN `D<n>` | `stop: true` | pause: see "Stopping the loop" |
@@ -36,7 +37,8 @@ session of `<dir>`.
 1. On a loop wake-up, and whenever you cannot quote the Config part of `<dir>/state.md` from
    this conversation (a resumed session, or after compaction), run the Resume steps in
    SKILL.md first, once. If you already ran them in this turn, go on to step 2. When `resume`
-   prints `NO CHANGE` and no message or watcher exit woke you, read no pane and send nothing:
+   prints `NO CHANGE` and no message or watcher exit woke you, read no pane and send nothing (but run the
+   `gh pr view` its `Next:` line may ask for):
    schedule the wake-up it names with `noop: true`, print the footer line and end the turn.
 2. If the wake-up is the watcher's exit (`pending-watch: user-edit`) or a chat message
    matching `^D[0-9]+:` or `^D[0-9]+ seen$`, handle the answer first ("Handling answers" in
@@ -92,7 +94,8 @@ leave unhandled is not repeated, but `resume` still shows it.
 | `gone` | "Gone, or cannot continue" below. |
 | `slept` | Run `supervisor-check.sh resume <dir>`: it says how long and which turns were cut. Then as `api-cut` for each. |
 | `lock-long` | Find what the PID runs and which session started it. Yours: ask that session. Another supervisor's or the operator's: tell the operator, stop nothing. |
-| `herdr-down` | Run `herdr agent list` yourself. When it still fails, tell the operator and use the 1200–1800 s cadence. |
+| `unreadable` | Correct that row of `sessions.md`: the exact session name in the first cell, and its pane ID. |
+| `herdr-down` | Run `herdr agent list` yourself. When it still fails, tell the operator, leave the watcher off until it works and use the 1200–1800 s cadence. |
 
 A turn that ended while a background command runs is not an event: Herdr shows `idle`, and
 the session goes on by itself when the command finishes.

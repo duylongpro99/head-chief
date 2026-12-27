@@ -195,6 +195,19 @@ echo 2.1 > "$ROOT/maxload/load"; wait "$hr"; rc2=$?; unset HEAVY_RUN_LOADAVG_FIL
 if [ "$rc" -eq 75 ] && printf '%s' "$out" | grep -q 'gave up after 1s; the 1-minute load is 9.5, not below 8' && [ "$free" -eq 1 ] && [ "$rc2" -eq 0 ] && [ -s "$LOG" ]; then ok "$name"
 else fail "$name" "rc=$rc out=$out free=$free rc2=$rc2"; fi
 
+name="a waiter held back by its --max-load lets those behind it pass, and goes first once the load falls"
+total=$((total + 1)); new_lock aside; echo 9 > "$ROOT/aside/load"; export HEAVY_RUN_LOADAVG_FILE="$ROOT/aside/load"
+"$HR" --max-load 2 -c "echo a >> '$LOG'" 2> /dev/null & hr=$!; wait_for 5 queued aside 1; sleep 1
+"$HR" --timeout 8 -c "echo b >> '$LOG'; sleep 2" 2> "$ROOT/aside/err" & p2=$!; wait_for 8 test -s "$LOG"
+"$HR" -c "echo c >> '$LOG'" 2> /dev/null & p3=$!; wait_for 5 queued aside 2; echo 1 > "$ROOT/aside/load"
+wait "$p2"; rc=$?; wait "$hr" "$p3"; unset HEAVY_RUN_LOADAVG_FILE
+if [ "$rc" -eq 0 ] && [ "$(tr '\n' ' ' < "$LOG")" = "b a c " ] && [ -z "$(ls -A "$HEAVY_RUN_LOCK.queue" 2>/dev/null)" ]; then ok "$name"
+else fail "$name" "rc=$rc $(cat "$LOG" "$ROOT/aside/err") $(ls -A "$HEAVY_RUN_LOCK.queue")"; fi
+
+name="--max-run with a leading zero still limits"
+total=$((total + 1)); new_lock octal; "$HR" --max-run 01 -- sleep 20 > /dev/null 2>&1; rc=$?
+if [ "$rc" -eq 124 ]; then ok "$name"; else fail "$name" "rc=$rc"; fi
+
 name="a wait prints once while nothing changes"
 total=$((total + 1)); new_lock quiet; hold_lock "$$"
 out="$("$HR" --timeout 4 -- echo ran 2>&1)"

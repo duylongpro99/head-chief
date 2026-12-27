@@ -23,6 +23,7 @@
 #   api-cut       the turn was cut by a server or connection error (the machine slept, say)
 #   usage-limit   the turn was cut by a usage limit; the detail says when it resets
 #   gone          the pane or its agent is no longer there
+#   unreadable    a running row has no pane ID or a name with a space or a slash: not watched
 #   slept         the clock jumped by more than 90 seconds between two rounds
 #   lock-long     the heavy-run lock has been held for more than 60 minutes
 #   herdr-down    herdr agent list failed 4 times in a row
@@ -31,7 +32,8 @@
 # .envoy/runs/ folder) is skipped: envoy-session.sh wait watches it.
 #
 # The last dispatch is the newest of: the last `ack`, "dispatched <YYYY-MM-DD HH:MM>" in the
-# row, and, with neither, the time of <dir>/briefs/<session>.md. A report file saved after the
+# row, and, with neither, the time of <dir>/briefs/<session>.md. Row times are in
+# the timezone that Config in state.md names, else the machine's. A report file saved after the
 # turn ended was written by the supervisor from a message: it is not reported again.
 # A source that cannot be read gives no event and a warning; the loop's fallback wake-up is
 # the safety net. State is in <dir>/.worker-watch/. When started under a Claude Code process,
@@ -81,7 +83,7 @@ find_owner() {
 # Exit 4: herdr agent list failed. Never prints text of a transcript or a report.
 scan() {
   python3 -I - "$1" "$DIR" "$HERE/heavy-run.sh" <<'PY'
-import calendar, glob, json, os, re, subprocess, sys, time
+import calendar, glob, json, os, re, subprocess, sys, time, zlib
 mode, d, heavy = sys.argv[1:4]
 env = os.environ.get
 def limit(name, default):
@@ -104,7 +106,7 @@ def load(p):
         return v if isinstance(v, dict) else {}
     except (OSError, ValueError): return {}
 
-rows = []
+rows, unread = [], []
 try:
     with open(os.path.join(d, "sessions.md"), errors="replace") as f: lines = f.read().splitlines()
 except OSError: lines = []; warn("cannot read sessions.md")
@@ -114,7 +116,7 @@ for line in lines:
     name = next((c for c in cells if c), "")
     pane = re.search(r"\b[A-Za-z0-9]+:p[A-Za-z0-9]+\b", line)
     if not re.fullmatch(r"[^\s/]+", name) or not pane:
-        warn("cannot read this running row, so it is not watched: " + line[:120]); continue
+        unread.append((re.sub(r"\s+", "_", name)[:60] or "-", pane.group(0) if pane else "-", zlib.crc32(line.encode()))); continue
     rows.append((name, pane.group(0), line))
 print("rows\t%d" % len(rows))
 
@@ -126,6 +128,7 @@ def emit(event, name, pane, stamp, detail=""):
     seen = "\t".join((name, event, str(stamp))) in reported
     print("\t".join((event, name, pane, str(stamp), detail or "-", "1" if seen else "0")))
 
+for name, pane, stamp in unread: emit("unreadable", name, pane, stamp, "this running row is not watched")
 if rows:
     m = re.match(r"PID (\d+) .*running since (.*); held (\d+)s, (\d+) waiting", run(heavy, "--holder") or "")
     if m and int(m.group(3)) > LOCK:
@@ -149,6 +152,25 @@ by_session = {}
 for p in glob.glob(os.path.join(claude, "sessions", "*.json")):
     s = load(p)
     if s.get("sessionId"): by_session[s["sessionId"]] = s
+
+def config_zone():
+    try:
+        with open(os.path.join(d, "state.md"), errors="replace") as f: text = f.read()
+    except OSError: return None
+    m = re.search(r"^## Config.*?(?=^## |\Z)", text, re.M | re.S)
+    for l in (m.group(0) if m else text).splitlines():
+        z = re.search(r"[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+", l) if "timezone" in l.lower() else None
+        if z: return z.group(0) if os.path.exists("/usr/share/zoneinfo/" + z.group(0)) else None
+zone = config_zone()
+def row_time(text):
+    before = env("TZ")
+    if zone: os.environ["TZ"] = zone; time.tzset()
+    try: return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M"))
+    finally:
+        if zone:
+            if before is None: del os.environ["TZ"]
+            else: os.environ["TZ"] = before
+            time.tzset()
 
 def transcript(sid):
     """(time of the last turn entry, error kind, reset text, background agents), or None."""
@@ -210,7 +232,7 @@ for name, pane, line in rows:
     if status == "working": continue
     sent = [t for t in [mtime(os.path.join(state, "ack", name))] if t]
     for t in re.findall(r"dispatch(?:ed| resent) (\d{4}-\d\d-\d\d \d\d:\d\d)", line):
-        try: sent.append(time.mktime(time.strptime(t, "%Y-%m-%d %H:%M")))
+        try: sent.append(row_time(t))
         except ValueError: pass
     sent = max(sent) if sent else (mtime(os.path.join(d, "briefs", name + ".md")) or 0)
     sid = (a.get("agent_session") or {}).get("value")
@@ -265,11 +287,13 @@ todo() {
       api-cut) echo "  api-cut: run resume; with no (HIGH) or restart line, send \`continue\` once." ;;
       usage-limit) echo "  usage-limit: send nothing before the reset time; schedule the wake-up for it." ;;
       gone) echo "  gone: follow \"Gone, or cannot continue\"." ;;
+      unreadable) echo "  unreadable: fix that row of sessions.md: the exact session name first, and its pane ID." ;;
       slept) echo "  slept: run resume; it names the sessions whose turn was cut." ;;
       lock-long) echo "  lock-long: find what the PID runs and whose it is; stop it only if it is yours." ;;
       herdr-down) echo "  herdr-down: run herdr agent list yourself; tell the operator if it still fails." ;;
     esac
   done
+  case "$1" in *herdr-down*) echo "  Start the watcher again only once herdr agent list works; until then use the no-watcher cadence."; return ;; esac
   printf '  Then start this again with run_in_background: %q watch %q\n' "$SELF" "$DIR"
 }
 
