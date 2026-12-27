@@ -30,12 +30,9 @@ and `suggest` prints nothing. Mention that once in the final report and show thi
 
 ## When to run it
 
-1. After each milestone or phase merge, before the Reporting message.
-2. At cleanup, before `pending-watch.sh close`, so the item reaches
-   `pending-decisions.final.md`.
-
-When the last item is merged, both points are the same moment: run it once, at cleanup.
-Never run it on an ordinary wake-up.
+Once, at Finish, before `pending-watch.sh close`, so the item reaches
+`pending-decisions.final.md`. Never after a merge or on a wake-up: it interrupts the operator
+for something that can wait.
 
 ## Steps
 

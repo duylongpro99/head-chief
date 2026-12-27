@@ -5,16 +5,20 @@
 #   supervisor-check.sh setup  <dir> --repo <path> --main <branch> [--test '<command>']
 #   supervisor-check.sh grant-script <dir> --ttl <ttl> <REF>...
 #   supervisor-check.sh secrets-marker <worktree path>
-#   supervisor-check.sh resume <dir>
+#   supervisor-check.sh resume <dir> [--full]
+#   supervisor-check.sh baseline <dir> --add '<path>' --reason '<why>'
+#   supervisor-check.sh adopt  <dir> <sha> --by supervisor|operator --reason '<why>' [--secret-ok <file>:<line>]...
 #   supervisor-check.sh accept <dir> <item> <sha> [--merge] [--also <sha>]... [--running <sha>]...
-#                              [--scope <path-or-glob>]... [--allow-dirty <path-or-glob>]...
-#                              [--report <file>] [--no-tests] [--secret-ok <file>:<line>]...
+#                              [--brief <file>] [--scope <path-or-glob>]... [--allow-dirty <path-or-glob>]...
+#                              [--report <file>] [--no-tests] [--fresh-tests] [--secret-ok <file>:<line>]...
 #   supervisor-check.sh confirm <dir> <item>
 #   supervisor-check.sh accepted <dir>
+#   supervisor-check.sh archive-decisions <dir> [--dry-run]
+#   supervisor-check.sh reopen <dir>
 #
 # preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
-#   resolves the six script paths (this skill's pending-watch.sh, supervisor-check.sh,
-#   heavy-run.sh and envoy-session.sh, and the managed-session skill's create-session.sh and stop-session.sh,
+#   resolves the eight script paths (this skill's pending-watch.sh, worker-watch.sh,
+#   supervisor-check.sh, heavy-run.sh, envoy-session.sh and overnight.sh, and the managed-session skill's create-session.sh and stop-session.sh,
 #   searched in $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills,
 #   ~/.agents/skills) and checks each role skill of references/role-skill-map.md in
 #   <project>/.claude/skills or ~/.claude/skills. Prints the paths to record in Config, the
@@ -38,8 +42,15 @@
 #   secret waits at a permission prompt; a WARN with --secrets). Without --secrets a problem there is a WARN. With --secrets '<REF> <REF>' each one is a
 #   FAIL, and so is each ref missing from `ak secrets list`; grants are not checked (only a real
 #   run can tell). Refs are upper case: [A-Z][A-Z0-9_]*.
-#   Exits 1 only when the project folder, Herdr or a script is missing, the sandbox blocks
-#   one, or --secrets finds a problem; a missing role skill or guard hook is a warning.
+#   It warns when this Claude session compacts only above 250 thousand tokens of context (from
+#   the command line of the claude process above it, then the settings files): a supervisor
+#   re-reads its whole context on every wake-up. The warning gives the command that opens a
+#   session with a smaller window; a running session cannot change its own.
+#   It prints the power source (`Power:`). A project folder that is not a git repository fails,
+#   because setup would stop there; a folder that only holds repositories one level down is a
+#   warning that names them.
+#   Exits 1 only when the project folder, its repository, Herdr or a script is missing, the
+#   sandbox blocks one, or --secrets finds a problem; a missing role skill or guard hook is a warning.
 # grant-script: run after setup. Writes <dir>/grant-secrets.sh (mode 700, no value in it) for the
 #   operator to run in a terminal of their own: a cd to the repository, then one
 #   `ak secrets grant <REF> --agent claude --repo --ttl <ttl>` per ref. <ttl> is a number and
@@ -56,7 +67,7 @@
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 #   It also writes <dir>/.gitignore when missing, so this machine's run state (.check/,
-#   .pending-state/, ledger.path, accepted.tsv, permission-suggestions.json, grant-secrets.sh, and the raw
+#   .pending-state/, .worker-watch/, .overnight/, ledger.path, accepted.tsv, permission-suggestions.json, grant-secrets.sh, and the raw
 #   questions/, ideas/, actions/, reports/ files) stays out of git while the Markdown
 #   records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) can be committed.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
@@ -69,20 +80,46 @@
 #   outstanding, ended without its report copied to reports/, never got its brief, or its pane
 #   is blocked), the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
-#   and the rules in resume-rules.txt. It changes nothing but <dir>/.check/boot-time, the
-#   machine's boot time it compares with on the next resume.
+#   and the rules in resume-rules.txt. It also prints the current time in the timezone of
+#   Config, whether the machine slept since the last resume (once, with the sessions whose turn
+#   was cut), the events `worker-watch.sh check` sees now, a worker watcher that is off, a
+#   session name that no longer matches Config, a permission mode that differs between this
+#   session and a worker, and a heavy-run lock held for more than 60 minutes. A state.md above
+#   30 KB with old decisions in it gets a DO line for archive-decisions.
+#   When a session runs (or the loop is paused), nothing needs doing and the main head,
+#   sessions.md, the ledger, the actions, the accepted items, the panes, the load level and the
+#   warnings are the same as at the last resume, it prints at most 6 lines that start with
+#   "NO CHANGE" instead. --full always prints everything: use it after a compaction or a restart.
+#   It changes nothing but its own notes in <dir>/.check/ (boot-time, last-resume, fingerprint).
+# baseline: adds what git status shows now for <path> to the baseline, with the time and reason in
+#   <dir>/.check/baseline-log: for a file that is not this supervision's and will stay.
+# adopt: accounts for a commit on main that no worker made, so accept stops asking about it.
+#   --by supervisor takes only a commit that changes nothing but the supervisor folder, text or
+#   pictures in docs/ and plans/, or a Markdown file at the top (never CLAUDE.md or AGENTS.md).
+#   --by operator needs an answered D<n>, or `operator said: "<their words>"`, in the reason. The added lines are
+#   scanned for secrets as in accept. Logged in <dir>/.check/adopted.tsv.
 # accept, then confirm: the only way an item becomes done. <sha> is the commit the report cites. Checks:
 #   - <sha> is on the main branch; with --merge it is also a --no-ff merge (two parents);
 #   - every first-parent commit on main after the verified head is <sha>, an --also commit of
-#     the same session, or a --running commit of a session that has not reported yet;
-#   - every file changed by <sha> and the --also commits is inside a --scope and outside <dir>;
-#   - the main checkout has no modified or untracked path beyond the baseline, <dir> and the
-#     --allow-dirty paths (report paths, the write scope of a session still running on main);
-#   - the test command from setup exits 0 (skipped with --no-tests, or when none was set).
+#     the same session, an adopted commit, or a --running commit of a session that has not reported yet;
+#   - every file changed by <sha> and the --also commits is inside the scope and outside <dir>.
+#     The scope is every --scope, and with --brief (a file in <dir>) the paths its "Write scope:"
+#     names in its first sentence; a path after "Do not touch:" is a FAIL unless a longer entry
+#     allows it, and one named in any other way is a FAIL until --scope repeats it. Words that are not paths are left out;
+#   - the main checkout has no modified path beyond the baseline, <dir> and the --allow-dirty
+#     paths (report paths, the write scope of a session still running on main). An untracked
+#     path is a FAIL only in the scope or where this session committed; elsewhere it is a WARN;
+#   - the test command from setup exits 0 (skipped with --no-tests, or when none was set). When
+#     the last run of the same command through heavy-run.sh on exactly main's content passed in
+#     the last 24 hours, that result counts ("tests reused") unless --fresh-tests is given.
+#     It prints `TESTS: <passed>/<total> (baseline <n>)` from the output of jest, vitest, pytest,
+#     cargo or `go test -v`, with a WARN when fewer pass than at the last confirmed item, or
+#     "count not recognised"; skipped tests are in neither number.
 #     It runs through heavy-run.sh, so it waits while a session's heavy run holds the lock,
 #     for at most 5 minutes; then it fails with "heavy-run lock not free": run accept again;
 #   - every `path:line` cited in --report exists on main. Those lines are printed as
-#     EVIDENCE for you to compare with the report's claim;
+#     EVIDENCE for you to compare with the report's claim. `path:line@<sha>` is read at that
+#     commit instead, when it belongs to this session (a line a later commit moved);
 #   - secret-scan.sh finds no likely secret in --report or in the lines this session's
 #     commits added. A hit names the file, line and kind, never the value; --secret-ok skips
 #     one hit you have judged a false positive.
@@ -93,7 +130,19 @@
 #   (to main, or to the commit before the earliest --running commit; the commits of this
 #   session are remembered so a later accept does not ask about them again). It refuses when accept
 #   did not pass for the item, or when main moved since then (run accept again).
-# accepted: prints <dir>/accepted.tsv (item, commit, time, tests|no-tests).
+# accepted: prints <dir>/accepted.tsv (item, commit, time, tests|reused|no-tests).
+# archive-decisions: moves the entries of "## Decisions" in state.md that are more than 3 days old
+#   to <dir>/state-archive.md, unchanged and in order. It keeps an entry without a date, one that
+#   names a delegation or its scope, a rule or a decision of the operator, one marked [keep], an idea or a D<n> or A<n> still open, and
+#   one that names an item not done yet: the item's own ID or label (M1, billing-p03, Phase 2),
+#   or a part of it (M1-p04) that accepted.tsv does not have. The old
+#   state.md stays as state.md.bak. An entry already in the archive is not added again. --dry-run
+#   only counts.
+# reopen: for new items in a supervision that was finished (its ledger was closed). Keeps
+#   accepted.tsv, prints the commits that reached main since the end, takes the main head as the
+#   verified head and today's git status as the baseline (the old one stays as
+#   status-baseline.bak), and prints the next commands. It refuses while the supervision still
+#   runs: the ledger is not closed, a watcher is on, or sessions.md has a running row.
 set -uo pipefail
 
 die() { echo "supervisor-check: $*" >&2; exit 2; }
@@ -105,6 +154,8 @@ PW="$HERE/pending-watch.sh"
 SCAN="$HERE/secret-scan.sh"
 HR="$HERE/heavy-run.sh"
 ES="$HERE/envoy-session.sh"
+WW="$HERE/worker-watch.sh"
+OV="$HERE/overnight.sh"
 
 # The machine is overloaded when the 1-minute load is above this many times the core count,
 # or when less than this percentage of memory is free. One full test run limited to one
@@ -117,8 +168,15 @@ LOW_MEMFREE_PCT=10
 # that swapped once shows it more than 80 percent used for days.
 HIGH_SWAP_USED_PCT=80
 SWAP_LOW_MEMFREE_PCT=25
+# A heavy-run lock held longer than this is worth a look.
+LOCK_LONG_SECONDS=3600
 # How long accept waits for the heavy-run lock before it fails: it must fit in one tool call.
 LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
+# A passed test run older than this is not used again, even on the same content.
+REUSE_SECONDS=86400
+# A supervisor whose context may grow past this is worth a warning, and so is a longer state.md.
+MAX_COMPACT_WINDOW=250000
+MAX_STATE_BYTES=30720
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
@@ -142,11 +200,29 @@ load_conf() {
   case "$DIR/" in "$REPO"/*) REL="${DIR#"$REPO"/}" ;; esac
 }
 
+# compact_window <project>: the auto-compact window of the claude process this runs under, else of
+# the settings files, else nothing (Claude Code's own default applies).
+compact_window() {
+  local pid="$PPID" args="" f v
+  [ -z "${SUPERVISOR_CHECK_CLAUDE_ARGS+x}" ] || { args="$SUPERVISOR_CHECK_CLAUDE_ARGS"; pid=1; }
+  while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+    args="$(ps -p "$pid" -o command= 2>/dev/null)"
+    case "$args" in claude|claude\ *|*/claude|*/claude\ *) break ;; esac
+    args=""; pid="$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ')"
+  done
+  v="$(printf '%s' "$args" | sed -n 's/.*"autoCompactWindow"[ ]*:[ ]*\([0-9][0-9]*\).*/\1/p')"
+  for f in "$1/.claude/settings.local.json" "$1/.claude/settings.json" "$HOME/.claude/settings.json"; do
+    [ -z "$v" ] && [ -f "$f" ] || continue
+    v="$(tr -d '\n' < "$f" | sed -n 's/.*"autoCompactWindow"[ ]*:[ ]*\([0-9][0-9]*\).*/\1/p')"
+  done
+  printf '%s' "$v"
+}
+
 # matches <path> <pattern>...: the path equals a pattern, lies under it, or matches it as a glob.
 matches() {
   local f="$1" p; shift
   for p in "$@"; do
-    p="${p%/}"
+    p="${p%/}"; case "$p" in ?*/\*\*) p="${p%/\*\*}" ;; ?*/\*) p="${p%/\*}" ;; esac
     [ -n "$p" ] || continue
     # shellcheck disable=SC2053
     if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]] || [[ "$f" == $p ]]; then return 0; fi
@@ -195,6 +271,73 @@ boot_time() {
   if [ -n "${SUPERVISOR_CHECK_BOOTTIME+x}" ]; then num "$SUPERVISOR_CHECK_BOOTTIME"; return; fi
   num "$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')" && return
   num "$(awk '/^btime / { print $2 }' /proc/stat 2>/dev/null)"
+}
+
+# Epoch seconds of the last wake-up and the sleep before it; nothing where the system has none.
+wake_time() {
+  if [ -n "${SUPERVISOR_CHECK_WAKETIME+x}" ]; then num "$SUPERVISOR_CHECK_WAKETIME"; return; fi
+  num "$(sysctl -n kern.waketime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')"
+}
+sleep_time() {
+  if [ -n "${SUPERVISOR_CHECK_SLEEPTIME+x}" ]; then num "$SUPERVISOR_CHECK_SLEEPTIME"; return; fi
+  num "$(sysctl -n kern.sleeptime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')"
+}
+# "AC Power" or "Battery Power"; nothing when it cannot be read.
+power_source() { pmset -g ps 2>/dev/null | sed -n "s/^Now drawing from '\(.*\)'.*/\1/p"; }
+# at <epoch> [timezone]: local date and time.
+at() (
+  [ -z "${2:-}" ] || export TZ="$2"
+  date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M'
+)
+
+# session_facts: what Herdr and Claude Code know about this session and the running Claude rows
+# of sessions.md, tab-separated: "self <name> <mode>" and "worker <name> <pane status> <mode>".
+# "-" stands for a value that cannot be read. Exit 1 when Herdr cannot be read. No transcript text.
+session_facts() {
+  python3 -I - "$DIR/sessions.md" <<'PY'
+import glob, json, os, re, subprocess, sys
+claude = os.environ.get("WORKER_WATCH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+def herdr(*a):
+    try: r = subprocess.run(("herdr",) + a, capture_output=True, text=True, errors="replace", timeout=20)
+    except (OSError, subprocess.SubprocessError): return {}
+    try: v = json.loads(r.stdout)["result"]
+    except (ValueError, KeyError, TypeError): return {}
+    return v if isinstance(v, dict) else {}
+def sid_of(a): return str((a.get("agent_session") or {}).get("value") or "")
+def mode_of(sid):
+    files = glob.glob(os.path.join(claude, "projects", "*", sid + ".jsonl")) if re.fullmatch(r"[A-Za-z0-9-]+", sid) else []
+    if not files: return "-"
+    try:
+        with open(max(files, key=os.path.getmtime), "rb") as f:
+            size = f.seek(0, 2); f.seek(max(0, size - 200000)); tail = f.read().decode(errors="replace").splitlines()
+    except OSError: return "-"
+    for l in reversed(tail):
+        if '"permissionMode"' not in l: continue
+        try: e = json.loads(l)
+        except ValueError: continue
+        if isinstance(e, dict) and re.fullmatch(r"[A-Za-z]+", str(e.get("permissionMode") or "")): return e["permissionMode"]
+    return "-"
+me = herdr("pane", "current").get("pane") or {}
+name = "-"
+for p in glob.glob(os.path.join(claude, "sessions", "*.json")) if sid_of(me) else []:
+    try:
+        with open(p) as f: s = json.load(f)
+    except (OSError, ValueError): continue
+    if isinstance(s, dict) and s.get("sessionId") == sid_of(me) and s.get("name"): name = re.sub(r"\s+", " ", str(s["name"]))
+print("self\t%s\t%s" % (name, mode_of(sid_of(me))))
+agents = herdr("agent", "list").get("agents")
+if agents is None: sys.exit(1)
+agents = {a.get("pane_id"): a for a in agents}
+try:
+    with open(sys.argv[1], errors="replace") as f: lines = f.read().splitlines()
+except OSError: lines = []
+for l in lines:
+    cells = [c.strip().strip("`*") for c in l.split("|")]
+    if not any(c.startswith("running") for c in cells) or ".envoy/runs/" in l: continue
+    pane = re.search(r"\b[A-Za-z0-9]+:p[A-Za-z0-9]+\b", l)
+    a = agents.get(pane.group(0)) if pane else None
+    print("worker\t%s\t%s\t%s" % (next((c for c in cells if c), "-"), a.get("agent_status", "-") if a else "no agent", mode_of(sid_of(a)) if a else "-"))
+PY
 }
 
 # sandbox_check <project> <program path>...: prints a FAIL per folder or program worker
@@ -435,10 +578,27 @@ cmd_preflight() {
       && { ms="$(cd "$d" && pwd -P)"; break; }
   done
   echo "Script paths (record them in Config):"
-  for s in "$PW" "$SELF" "$HR" "$ES" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
+  for s in "$PW" "$WW" "$SELF" "$HR" "$ES" "$OV" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
     if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
   done
   echo "Session directory: $proj  (run create-session.sh from here)"
+  if ! git -C "$proj" rev-parse --show-toplevel > /dev/null 2>&1; then
+    # setup needs a repository; the session directory may be the folder above it.
+    local inner="" g
+    for g in "$proj"/*/.git; do [ ! -e "$g" ] || { g="${g%/.git}"; inner="$inner ${g##*/}"; }; done
+    if [ -n "$inner" ]; then echo "WARN: $proj is not a git repository; give setup --repo the one the work is in:$inner"
+    else echo "FAIL: $proj is not a git repository, so setup would stop there. Fix (operator): name the repository's folder, or run git init"; fails=1; fi
+  fi
+  local power; power="$(power_source)"
+  case "$power" in
+    "") echo "Power: unknown" ;;
+    *Battery*) echo "Power: $power (the machine sleeps when it is idle or the lid closes, and every session stops with it)" ;;
+    *) echo "Power: $power" ;;
+  esac
+  local window; window="$(compact_window "$proj")"
+  if [ -n "$window" ] && [ "$window" -gt "$MAX_COMPACT_WINDOW" ]; then
+    echo "WARN: this session compacts only at $window tokens, and a supervisor reads its whole context again on every wake-up. Better: supervise from a new session, opened with (cd $(q "$proj") && ${ms:-<managed-session>}/scripts/create-session.sh --p-name $(basename "$proj")-supervisor --s-name $(basename "$proj")-supervisor --compact-window 200000)"
+  fi
   # Envoy kinds are optional: without envoy-peer or a selectable kind every tier stays Claude.
   local kinds=""
   [ -x "$ES" ] && kinds="$(cd "$proj" 2>/dev/null && "$ES" kinds 2>/dev/null | awk -F'\t' '$2 == "selectable" { printf "%s%s", sep, $1; sep = " " }')"
@@ -501,6 +661,8 @@ write_run_gitignore() {
 # The Markdown records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) stay.
 .check/
 .pending-state/
+.worker-watch/
+.overnight/
 ledger.path
 accepted.tsv
 permission-suggestions.json
@@ -544,16 +706,62 @@ cmd_setup() {
 }
 
 cmd_resume() {
-  local n=0 do_lines=() line pane panes="" head verified count load cores free swap boot high=0
-  add_do() { n=$((n + 1)); do_lines+=("  $n. $1"); }
+  local full=0 body rc=0 fp="" last="" pr=""
+  case "${1:-}" in "") ;; --full) full=1 ;; *) die "resume: unknown argument $1" ;; esac
+  body="$(mktemp "${TMPDIR:-/tmp}/supervisor-resume.XXXXXX")" || die "resume: no temporary file"
+  # A die inside resume_body ends the script: what it printed so far must still come out. The
+  # trap then still has resume_body's output, the file itself, so it writes to a copy of stdout.
+  exec 3>&1; RS_BODY="$body"; trap 'cat "$RS_BODY" >&3; rm -f "$RS_BODY"' EXIT
+  # Not a subshell: resume_body leaves what the short form needs in the RS_* variables.
+  RS_NOW="$(date +%s)" RS_URGENT=0 RS_RUNNING=0 RS_PAUSED=0 RS_FACTS="" RS_LOAD="" RS_CLOCK="" RS_WATCHER="" RS_MERGE=0
+  resume_body > "$body" 2>&1 || rc=$?
+  if [ -d "$CHECK" ]; then
+    fp="$({ printf '%s\n' "$RS_FACTS"; for f in "$DIR/sessions.md" "$DIR/operator-actions.md" "$DIR/accepted.tsv" "$(cat "$DIR/ledger.path" 2>/dev/null)"; do
+      echo "== $f"; [ -z "$f" ] || cat "$f" 2>/dev/null; done; } | shasum -a 256 | awk '{ print $1 }')"
+    last="$(cat "$CHECK/fingerprint" 2>/dev/null)"
+    printf '%s\n' "$fp" > "$CHECK/fingerprint"
+  fi
+  # Work that waits for nobody (no session runs, the loop is not paused) must not be hidden.
+  if [ "$full" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$RS_URGENT" -eq 0 ] && [ -n "$fp" ] && [ "$fp" = "$last" ] \
+    && { [ "$RS_RUNNING" -gt 0 ] || [ "$RS_PAUSED" -eq 1 ]; }; then
+    echo "NO CHANGE since the last resume${RS_LAST:+ ($RS_LAST)}"
+    echo "$RS_LOAD"
+    echo "$RS_RUNNING session(s) running; worker watcher: $RS_WATCHER"
+    echo "$RS_CLOCK"
+    [ "$RS_MERGE" -eq 0 ] || pr=" An item waits for the operator to merge its pull request: look with gh pr view (\"A pull request the operator merges\")."
+    if [ "$RS_PAUSED" -eq 1 ]; then echo "Next: handle the message or watcher exit that woke you, if any.$pr Otherwise the loop is paused: schedule no wake-up and end the turn."
+    else echo "Next: handle the message or watcher exit that woke you, if any.$pr Otherwise read no pane, send nothing, schedule the next wake-up in 3600 s (about $(at $((RS_NOW + 3600)) "$RS_TZ" | cut -d' ' -f2)) with noop: true, and end the turn."; fi
+    "$PW" line "$DIR" 2>/dev/null | head -n 1
+  else
+    cat "$body"
+  fi
+  trap - EXIT; exec 3>&-
+  rm -f "$body"
+  return "$rc"
+}
+
+# resume_body: the full output. add_do is work that something new made necessary; add_step is
+# the part of the list that is the same on every wake-up. fact adds to the fingerprint.
+resume_body() {
+  local n=0 do_lines=() line pane panes="" head verified count load cores free swap boot high=0 config="" facts=""
+  add_step() { n=$((n + 1)); do_lines+=("  $n. $1"); }
+  add_do() { RS_URGENT=1; add_step "$1"; }
+  fact() { RS_FACTS="$RS_FACTS$1"$'\n'; }
 
   echo "supervisor-check: resume $DIR"
+  # The timezone is written in Config ("timezone: Asia/Saigon"); without one, the machine's.
+  [ ! -f "$DIR/state.md" ] || config="$(awk '/^## / { on = ($0 ~ /^## Config/) } on' "$DIR/state.md")"
+  RS_TZ="$(printf '%s\n' "$config" | grep -i 'timezone' | sed 's/.*[Tt][Ii][Mm][Ee][Zz][Oo][Nn][Ee]//' | grep -oE '[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+' | head -n 1)"
+  [ -z "$RS_TZ" ] || [ ! -d /usr/share/zoneinfo ] || [ -e "/usr/share/zoneinfo/$RS_TZ" ] || RS_TZ=""
+  RS_CLOCK="now: $(at "$RS_NOW" "$RS_TZ")${RS_TZ:+ ($RS_TZ)}; copy this time into state.md and sessions.md, never guess one"
+  echo "$RS_CLOCK"
   if [ -f "$CHECK/conf" ]; then
     load_conf
     head="$(git -C "$REPO" rev-parse "$MAIN")"
     verified="$(cat "$CHECK/verified-head" 2>/dev/null || echo "$head")"
     count="$(git -C "$REPO" rev-list --first-parent --count "$verified..$head" 2>/dev/null || echo '?')"
     echo "main: $MAIN at $(git -C "$REPO" rev-parse --short "$head"), verified up to $(git -C "$REPO" rev-parse --short "$verified" 2>/dev/null || echo '?'), $count commit(s) not checked yet"
+    fact "main $head $verified"
     [ "$count" = 0 ] || git -C "$REPO" log --first-parent --format='  %h %s' "$verified..$head" 2>/dev/null | head -n 20
     echo "test command: ${TESTCMD:-none, so accept skips the tests. Once state.md has one, run setup again with --test}"
   else
@@ -567,6 +775,7 @@ cmd_resume() {
   if [ -n "$free" ] && awk -v f="$free" -v m="$LOW_MEMFREE_PCT" 'BEGIN { exit !(f < m) }'; then high=1; fi
   if [ -n "$swap" ] && [ -n "$free" ] && awk -v s="$swap" -v m="$HIGH_SWAP_USED_PCT" -v f="$free" -v l="$SWAP_LOW_MEMFREE_PCT" \
     'BEGIN { exit !(s > m && f < l) }'; then high=1; fi
+  fact "high $high"
   line="load: ${load:-?} on ${cores:-?} cores, memory free ${free:-?}%, swap used ${swap:-?}%"
   if [ "$high" -eq 1 ]; then
     echo "$line (HIGH)"
@@ -574,6 +783,7 @@ cmd_resume() {
   else
     echo "$line"
   fi
+  RS_LOAD="$line"
   # A restart since the last resume: a resumed worker re-runs the command it was running.
   if boot="$(boot_time)" && [ -d "$CHECK" ]; then
     # Boot times read a little apart (Linux btime, a clock step) are the same boot.
@@ -584,30 +794,71 @@ cmd_resume() {
     printf '%s\n' "$boot" > "$CHECK/boot-time"
   fi
 
+  # Only when the operator turned it on; resume never starts it.
+  local night
+  if [ -d "$DIR/.overnight" ] && night="$("$OV" status "$DIR" 2>/dev/null)" && [ "$night" != off ]; then
+    night="$(printf '%s\n' "$night" | sed -E 's/^on until (.*) \(.*/\1/')"
+    echo "overnight: until $night"; fact "overnight $night"
+    case "$(power_source)" in *Battery*)
+      echo "WARN: overnight mode is on but the machine runs on battery: a closed lid or an empty battery stops every session. Tell the operator."; fact "battery" ;;
+    esac
+  fi
+
+  # What the worker watcher sees now, and the sleep since the last resume.
+  local events cut="" woke slept prev
+  events="$("$WW" check "$DIR" 2>/dev/null)" || events=""
+  prev="$(num "$(cat "$CHECK/last-resume" 2>/dev/null)")" || prev=""
+  RS_LAST="${prev:+$(at "$prev" "$RS_TZ")}"
+  if [ -d "$CHECK" ]; then
+    if [ -n "$prev" ] && woke="$(wake_time)" && [ "${woke%.*}" -gt "${prev%.*}" ]; then
+      slept="$(sleep_time)" || slept=""
+      echo "machine: slept since the last resume, awake again at $(at "$woke" "$RS_TZ")${slept:+ after $(( (woke - slept) / 60 )) min}"
+      cut="$(printf '%s\n' "$events" | awk '$2 == "api-cut" { printf "%s%s (%s)", s, $3, $4; s = ", " }')"
+      if [ -n "$cut" ]; then add_do "The machine slept and cut the turn of: $cut. Unless the load line above is HIGH or the machine restarted, send each one \`continue\` once with herdr agent prompt."
+      else add_do "The machine slept; no session's turn was cut. A session may still wait on a download or a connection that died: look at each one that stays idle."; fi
+    fi
+    printf '%s\n' "$RS_NOW" > "$CHECK/last-resume"
+  fi
+
+  facts="$(session_facts 2>/dev/null)" || true
+  fact "$(printf '%s\n' "$facts" | cut -f1-4)"
+
   if [ -f "$DIR/state.md" ]; then
     # Only the Config part counts: Items and Decisions may mention "loop:" or "TBD" in prose.
-    local config
-    config="$(awk '/^## / { on = ($0 ~ /^## Config/) } on' "$DIR/state.md")"
     [ -n "$config" ] || { echo "state.md: no \"## Config\" heading; reading the whole file"; config="$(cat "$DIR/state.md")"; }
-    line="$(printf '%s\n' "$config" | grep -o 'loop: [a-z]*' | tail -n 1)"
+    line="$(printf '%s\n' "$config" | tr '[:upper:]' '[:lower:]' | grep -oE 'loop( state)?: *(running|paused)' | tail -n 1 | sed -E 's/^loop( state)?: */loop: /')"
     echo "${line:-loop: not recorded in state.md Config}"
-    if printf '%s\n' "$config" | grep -q 'TBD'; then
+    if grep -q 'TBD' <<< "$config"; then
       echo "state.md Config: has TBD value(s)"
       add_do "Settle the TBD values: step 7 (Secrets check) and steps 15 to 20 of references/start.md. Open no session before that."
     fi
     # Runs started before preflight printed a session directory have none in Config.
-    if ! printf '%s\n' "$config" | grep -qi 'session dir'; then
+    if ! grep -qi 'session dir' <<< "$config"; then
       echo "state.md Config: no session dir"
       add_do "Config has no session dir: run $(q "$SELF") preflight <project path> and write its Session directory into Config before you open a session."
     fi
     # Runs started before heavy-run.sh existed have no path for it in Config.
-    if ! printf '%s\n' "$config" | grep -q 'heavy-run\.sh'; then
+    if ! grep -q 'heavy-run\.sh' <<< "$config"; then
       echo "state.md Config: no heavy-run.sh path"
       add_do "Config has no heavy-run.sh path: run $(q "$SELF") preflight <project path> and write its heavy-run.sh path and Machine line into Config; every brief runs the full test suite through it."
     fi
-    case "$line" in "loop: paused") PAUSED=1 ;; *) PAUSED=0 ;; esac
+    [ "$line" != "loop: paused" ] || RS_PAUSED=1
+    if awk '/^## / { on = ($0 ~ /^## Items/) } on && /waiting on operator merge/ { f = 1 } END { exit !f }' "$DIR/state.md"; then
+      RS_MERGE=1
+      add_step "An item waits for the operator to merge its pull request: look with gh pr view and follow \"A pull request the operator merges\" in the reference."
+    fi
+    # Workers address messages to the name in their brief; a reopened session may have another.
+    local named me mode other
+    me="$(printf '%s\n' "$facts" | awk -F'\t' '$1 == "self" { print $2 }')"; mode="$(printf '%s\n' "$facts" | awk -F'\t' '$1 == "self" { print $3 }')"
+    named="$(printf '%s\n' "$config" | grep -iE "this session('s name)?: " | head -n 1 | sed -E 's/^[^:]*: *//; s/[(;,].*$//; s/ +(—|–|-) .*$//; s/[`*]//g; s/ +$//')"
+    if [ -n "$named" ] && [ -n "$me" ] && [ "$me" != "-" ] && [ "$named" != "$me" ]; then
+      echo "this session: $me (Config says $named)"
+      add_do "This session is now named \"$me\", but Config says \"$named\": write the new name into Config. A worker whose brief asks for a SendMessage cannot reach you: tell it, with herdr agent prompt, to write its report to $DIR/reports/<its name>.txt."
+    fi
+    other="$(printf '%s\n' "$facts" | awk -F'\t' -v m="$mode" '$1 == "worker" && $4 != "-" && $4 != m { printf "%s%s (%s)", s, $2, $4; s = ", " }')"
+    [ -z "$other" ] || [ "${mode:--}" = "-" ] || echo "WARN: this session runs in permission mode $mode, but $other: messages between them may be held back. Use report files and herdr agent prompt, not SendMessage."
   else
-    echo "state.md: MISSING"; PAUSED=0
+    echo "state.md: MISSING"
     add_do "No state.md: see the end of the Resume section in SKILL.md."
   fi
 
@@ -615,6 +866,8 @@ cmd_resume() {
   local rows="" have_panes=0
   # A row is running when one of its cells starts with "running" (the status column).
   [ -f "$DIR/sessions.md" ] && rows="$(awk -F'|' '{ for (i = 1; i <= NF; i++) { c = $i; gsub(/^[ \t]+|[ \t]+$/, "", c); if (c ~ /^running/) { print; next } } }' "$DIR/sessions.md")"
+  # An operator-led session is not the supervisor's work, so it does not count as running.
+  RS_RUNNING="$(grep -v 'operator-led' <<< "$rows" | grep -c .)"
   if [ -n "$rows" ]; then
     if command -v herdr > /dev/null 2>&1 && panes="$(herdr pane list 2>/dev/null)" && [ -n "$panes" ]; then have_panes=1; fi
     [ "$have_panes" -eq 1 ] || echo "  (herdr pane list is unavailable: check each pane yourself with herdr agent get <pane>)"
@@ -623,7 +876,7 @@ cmd_resume() {
       [ "$have_panes" -eq 1 ] || continue
       pane="$(printf '%s\n' "$line" | grep -oE '[A-Za-z0-9]+:p[A-Za-z0-9]+' | head -n 1)"
       [ -n "$pane" ] || continue
-      if printf '%s\n' "$panes" | grep -qwF -- "$pane"; then echo "    pane $pane: open"
+      if grep -qwF -- "$pane" <<< "$panes"; then echo "    pane $pane: open"
       else
         echo "    pane $pane: NOT in herdr pane list"
         add_do "Check pane $pane with herdr agent get. If it is gone, follow \"Gone, or cannot continue\" in the reference."
@@ -663,6 +916,20 @@ cmd_resume() {
     echo "  none"
   fi
 
+  # Only Claude rows need the worker watcher; an envoy has its own waiter.
+  RS_WATCHER="$("$WW" status "$DIR" 2>/dev/null)"
+  if printf '%s\n' "$rows" | grep -v '\.envoy/runs/' | grep . > /dev/null; then
+    echo "worker watcher: ${RS_WATCHER:-unknown}"
+    printf '%s\n' "$events" | sed 's/^/  /'
+    case "$events" in "worker-watch: nothing to report"*) ;; *) RS_URGENT=1 ;; esac
+    case "$RS_WATCHER" in on*) ;; *) add_do "Handle the worker events above, then start with run_in_background: $(q "$WW") watch $(q "$DIR")" ;; esac
+  fi
+  line="$("$HR" --holder 2>/dev/null)"
+  local heldfor; heldfor="$(printf '%s\n' "$line" | sed -nE 's/.*; held ([0-9]+)s, [0-9]+ waiting$/\1/p')"
+  if [ -n "$heldfor" ] && [ "$heldfor" -gt "$LOCK_LONG_SECONDS" ]; then
+    RS_URGENT=1; echo "WARN: the heavy-run lock has been held for $((heldfor / 60)) minutes: $line"
+  fi
+
   local ledger="" lp_ok=1 out
   [ -f "$DIR/ledger.path" ] && ledger="$(cat "$DIR/ledger.path")"
   case "$ledger" in ""|*pending-decisions.final.md) lp_ok=0 ;; esac
@@ -694,11 +961,17 @@ cmd_resume() {
   out="$("$PW" action-list "$DIR" 2>&1)" || true
   if [ -n "$out" ]; then printf '%s\n' "$out" | sed 's/^/  /'; else echo "  none"; fi
 
-  add_do "Run ListAgents: a session listed there but not in sessions.md is not yours."
-  if [ "${PAUSED:-0}" -eq 1 ]; then
-    add_do "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
+  if [ -f "$DIR/state.md" ] && [ "$(wc -c < "$DIR/state.md")" -gt "$MAX_STATE_BYTES" ]; then
+    line="$(cmd_archive_decisions --dry-run 2>/dev/null)"
+    # Only when there is something to move: a long file with nothing old in it is not a task.
+    case "$line" in *": 0 decision"*|"") ;; *"can be archived"*)
+      add_do "state.md is $(( $(wc -c < "$DIR/state.md") / 1024 )) KB, read again after every compaction (${line#*: }). Run: $(q "$SELF") archive-decisions $(q "$DIR")" ;; esac
   fi
-  add_do "Continue with \"On each wake-up or message\" in references/monitoring-loop.md (read it first if its text is not in this conversation)."
+  add_step "Run ListAgents: a session listed there but not in sessions.md is not yours."
+  if [ "$RS_PAUSED" -eq 1 ]; then
+    add_step "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
+  fi
+  add_step "Continue with \"On each wake-up or message\" in references/monitoring-loop.md (read it first if its text is not in this conversation)."
   echo "DO now, in order:"
   printf '%s\n' "${do_lines[@]}"
   if [ -f "$HERE/resume-rules.txt" ]; then
@@ -707,14 +980,214 @@ cmd_resume() {
   fi
 }
 
+full() { git -C "$REPO" rev-parse --verify -q "$1^{commit}" 2>/dev/null; }
+is_merge() { [ "$(git -C "$REPO" rev-list --parents -n 1 "$1" | wc -w | tr -d ' ')" -ge 3 ]; }
+# files_of <commit>, added_by <commit>: what it changed, for a merge against its first parent.
+files_of() {
+  if is_merge "$1"; then git -C "$REPO" -c core.quotepath=off diff --no-renames --name-only "$1^1" "$1"
+  else git -C "$REPO" -c core.quotepath=off show --no-renames --name-only --format= "$1"; fi
+}
+added_by() {
+  if is_merge "$1"; then git -C "$REPO" diff --no-renames -U0 "$1^1" "$1"
+  else git -C "$REPO" show --no-renames -U0 --format= "$1"; fi
+}
+
+# judge_hits <hits> [<file>:<line>]...: prints a skip line for each hit named or already judged
+# fake by the scan, calls bad for the others, and returns 1 when there was one.
+judge_hits() {
+  local hits="$1" hit where bad=0; shift
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    case "$hit" in $'\t'"skip "*) echo "skip  ${hit#?skip }"; continue ;; esac
+    where="${hit%: *}"
+    if [ "$#" -gt 0 ] && printf '%s\n' "$@" | grep -qxF -- "$where"; then
+      echo "skip  possible secret at $where (--secret-ok)"; continue
+    fi
+    bad=1
+    bad "possible secret ($( printf '%s' "$hit" | sed 's/.*: //')) at $where; the value is not shown. Do not print it. If it may be real, it goes to the operator (rotate it, and whether to remove it from history). Only a clear false positive: run it again with --secret-ok $where"
+  done < <(printf '%s\n' "$hits" | sort -u)
+  return "$bad"
+}
+
+# test_counts: test output on stdin -> "<passed> <total>", summed over every summary line of
+# jest, vitest, pytest, cargo and `go test -v`; nothing when there is none.
+test_counts() {
+  LC_ALL=C sed -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' -e 's/\r$//' | LC_ALL=C awk '
+    # n(word): the number before "<word>" in this line, 0 without one.
+    function n(word,   s) { if (!match($0, "[0-9]+ " word)) return 0; s = substr($0, RSTART, RLENGTH); return s + 0 }
+    /(^|[ \t])Tests:?[ \t]+[0-9]+ (passed|failed|skipped|todo)/ || /^=*[ ]*[0-9]+ (passed|failed|error).* in [0-9.]+s/ {
+      p += n("passed"); f += n("failed") + ($0 ~ /Tests/ ? 0 : n("error")); seen = 1; next }
+    /test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed/ { p += n("passed"); f += n("failed"); seen = 1; next }
+    /^--- PASS: / { p++; seen = 1 }
+    /^--- FAIL: / { f++; seen = 1 }
+    END { if (seen) print p + 0, p + f }'
+}
+
+# reusable_run: the start time of a passed run that says the same as running the tests on main now.
+reusable_run() {
+  local hash tree
+  hash="$(printf '%s' "$TESTCMD" | { shasum -a 256 2>/dev/null || sha256sum; } | awk '{ print $1 }')"
+  tree="$(git -C "$REPO" rev-parse "$MAIN^{tree}")"
+  # The last matching run decides: a later failure on the same content cancels an earlier pass.
+  awk -F'\t' -v h="$hash" -v t="$tree" -v min="$(( $(date +%s) - REUSE_SECONDS ))" \
+    '$5 == t && $6 == h { at = ($3 == 0 && $1 >= min) ? $1 : "" } END { if (at == "") exit 1; print at }' \
+    "$(dirname "${HEAVY_RUN_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/roadmap-supervisor/heavy-run.lock}")/runs.tsv" 2>/dev/null
+}
+
+# brief_scope <file>: what a brief says about paths, one per line. "+<path>": the first sentence
+# after "Write scope:", up to a word such as not or except. "-<path>": the first sentence after
+# "Do not touch", there or in a bullet of its own. "?<path>": named in any other way in those
+# places; the script does not guess whether it is allowed. An unusual wording inside the first
+# sentence ("src/a/ and src/b/, the second for M2") still reads as allowed: use "Do not touch:". A name without a slash or an
+# extension counts only in backticks: other words are prose.
+brief_scope() {
+  python3 -I - "$1" "$REPO" <<'PY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+repo = sys.argv[2] + "/"
+# "Never change the API in src/api" is about behaviour: other verbs count only right before a path or a colon.
+LABEL = re.compile(r"(?<!\w)(?:(?:do not|don['’]t|never) (?:touch\b|(?:edit|modify|change|write)(?: to)?(?=[*\s]*:|\s*`|\s+[\w.-]*/))|(?:không|đừng) (?:đụng|chạm|sửa)(?: vào| tới)?(?!\w)|(?:forbidden|off limits)(?=[*\s]*:))\W*?:?", re.I)
+CLOSED = re.compile(r"off[ -]limits|read[ -]only|belongs? to|chỉ đọc", re.I)
+TURN = re.compile(r"(?<!\w)(?:not|no|don['’]t|never|except|excluding|without|nor|avoid|nothing|outside|leave|keep|off(?![ -]limits)|other than|không|trừ|ngoài|cấm|đừng|tránh)(?!\w)", re.I)
+
+def block(i, start):
+    """The text from there to the end of its bullet; deeper bullets belong to it."""
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    out = [lines[i][start:]]
+    for l in lines[i + 1:]:
+        if not l.strip() or l.startswith("#") or (re.match(r"\s*[-*] ", l) and len(l) - len(l.lstrip()) <= indent): break
+        out.append(re.sub(r"^\s*[-*] ", ", ", l))
+    return " ".join(out), i + len(out)
+
+def paths(text):
+    text = re.sub(r"`([^`/ ]*)`", r" ./\1 ", text)
+    for w in re.split(r"[\s,;()`\"]+", text):
+        w = re.sub(r"[.:]*$", "", w)
+        if w.startswith(repo): w = w[len(repo):]
+        if not re.search(r"/|\*|\.[A-Za-z0-9]+$", w) or w in ("e.g", "i.e"): continue
+        if w.startswith("./"): w = w[2:]
+        if not re.fullmatch(r"/.*|[*./:]*", w) and not re.search(r"\.\.|<|>", w): yield w
+
+found = {"+": set(), "-": set(), "?": set()}
+def read(text, sign):
+    first, _, rest = (re.split(r"(?<!e\.g)(?<!i\.e)(?<!etc)(\.)(?=[*\s]|$)", text, maxsplit=1) + ["", ""])[:3]
+    turn = TURN.search(first)
+    if turn: first, rest = first[:turn.start()], first[turn.end():] + " " + rest
+    for clause in re.split(r"[,;()]|\bbut\b|\bnhưng\b", first) if sign == "+" else [first]:
+        found["?" if sign == "+" and CLOSED.search(clause) else sign].update(paths(clause))
+    found["?"].update(paths(rest))
+
+i, seen = 0, False
+while i < len(lines):
+    scope = None if seen else re.search(r"Write scope:", lines[i])
+    label = re.match(r"[\s>*-]*" + LABEL.pattern, lines[i], re.I)
+    if scope:
+        seen = True
+        text, i = block(i, scope.end())
+        first, *denied = LABEL.split(text)
+        read(first, "+")
+        for part in denied: read(part, "-")
+    elif label:
+        text, i = block(i, label.end())
+        read(text, "-")
+    else: i += 1
+found["?"] -= found["+"] | found["-"]
+for sign, names in found.items():
+    for n in sorted(names): print(sign + n)
+PY
+}
+
+# longest <path> <pattern>...: the length of the longest pattern that matches, 0 without one.
+longest() {
+  local f="$1" p n=0; shift
+  for p in "$@"; do if [ "${#p}" -gt "$n" ] && matches "$f" "$p"; then n="${#p}"; fi; done
+  echo "$n"
+}
+
+cmd_baseline() {
+  local path="" reason="" line found=0 p
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --add) path="${2:-}"; shift 2 || die "baseline: --add needs a value" ;;
+      --reason) reason="${2:-}"; shift 2 || die "baseline: --reason needs a value" ;;
+      *) die "baseline: unknown argument $1" ;;
+    esac
+  done
+  [ -n "$path" ] && [ -n "$reason" ] || die "usage: baseline <dir> --add '<path>' --reason '<why>'"
+  case "$reason" in *$'\n'*) die "baseline: the reason must be one line" ;; esac
+  load_conf
+  while IFS= read -r line; do
+    p="${line:3}"; p="${p##* -> }"; p="${p%\"}"; p="${p#\"}"
+    matches "${p%/}" "$path" || continue
+    found=1
+    grep -qxF -- "$line" "$CHECK/status-baseline" 2>/dev/null || printf '%s\n' "$line" >> "$CHECK/status-baseline"
+    printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" "$reason" >> "$CHECK/baseline-log"
+    echo "baseline: $line"
+  done < <(git -C "$REPO" status --porcelain)
+  [ "$found" -eq 1 ] || die "baseline: git status shows no modified or untracked path that matches $path"
+}
+
+cmd_adopt() {
+  [ "$#" -ge 1 ] || die "usage: adopt <dir> <sha> --by supervisor|operator --reason '<why>'"
+  local sha="$1" by="" reason="" secret_ok=() fsha head verified f c d fails=0; shift
+  while [ "$#" -gt 0 ]; do
+    [ "$#" -ge 2 ] || die "adopt: $1 needs a value"
+    case "$1" in
+      --by) by="$2" ;;
+      --reason) reason="$2" ;;
+      --secret-ok) secret_ok+=("$2") ;;
+      *) die "adopt: unknown argument $1" ;;
+    esac
+    shift 2
+  done
+  case "$by" in supervisor|operator) ;; *) die "adopt: --by supervisor or --by operator" ;; esac
+  case "$reason" in ""|*$'\n'*|*$'\t'*) die "adopt: --reason needs one line" ;; esac
+  load_conf
+  bad() { fails=1; echo "FAIL  $1"; }
+  fsha="$(full "$sha")" || die "adopt: commit $sha does not exist in $REPO"
+  head="$(git -C "$REPO" rev-parse "$MAIN")"; verified="$(cat "$CHECK/verified-head")"
+  git -C "$REPO" rev-list --first-parent "$verified..$head" | grep -x "$fsha" > /dev/null \
+    || die "adopt: $sha is not one of the commits on $MAIN after the verified head"
+  if [ "$by" = supervisor ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in
+        CLAUDE.md|AGENTS.md|*/CLAUDE.md|*/AGENTS.md) ;;
+        docs/*.md|docs/*.mdx|docs/*.txt|docs/*.svg|docs/*.png|plans/*.md|plans/*.txt) continue ;;
+        */*) ;; *.md) continue ;;
+      esac
+      [ -n "$REL" ] && matches "$f" "$REL" && continue
+      bad "$f is neither in the supervisor folder nor documentation: a worker's commit goes through accept, the operator's needs --by operator"
+    done < <(files_of "$fsha")
+  elif ! grep -qE 'operator said: *("[^"]+"|“[^”]+”)' <<< "$reason"; then
+    d="$(printf '%s' "$reason" | grep -oE '(^|[^A-Za-z0-9])D[0-9]+' | grep -oE 'D[0-9]+' | head -n 1)"
+    if [ -z "$d" ]; then bad "--by operator needs the answered D<n>, or operator said: \"<their words>\", in --reason"
+    elif [ -z "$(grep -hE "^## $d · .* · ANSWERED · " "$DIR"/pending-decisions*.md "$(head -n 1 "$DIR/ledger.path" 2>/dev/null)" 2>/dev/null)" ]; then
+      bad "$d is not an answered decision of this supervisor"
+    fi
+  fi
+  judge_hits "$(added_by "$fsha" | "$SCAN" --diff 2>&1)" ${secret_ok[@]+"${secret_ok[@]}"}
+  [ "$fails" -eq 0 ] || { echo "RESULT: NOT ADOPTED. Nothing was recorded."; exit 1; }
+  grep -qx "$fsha" "$CHECK/accounted" 2>/dev/null || echo "$fsha" >> "$CHECK/accounted"
+  printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M')" "$(git -C "$REPO" rev-parse --short "$fsha")" "$by" "$reason" >> "$CHECK/adopted.tsv"
+  # The verified head moves over every commit that is now accounted for.
+  while IFS= read -r c; do
+    grep -qx "$c" "$CHECK/accounted" || break
+    echo "$c" > "$CHECK/verified-head"
+  done < <(git -C "$REPO" rev-list --first-parent --reverse "$verified..$head")
+  echo "supervisor-check: adopted $(git -C "$REPO" log -1 --format='%h %s' "$fsha") (by $by); verified head is $(git -C "$REPO" rev-parse --short "$(cat "$CHECK/verified-head")")"
+}
+
 cmd_accept() {
   [ "$#" -ge 2 ] || die "usage: accept <dir> <item> <sha> [options]"
   local item="$1" sha="$2"; shift 2
-  local merge=0 notests=0 report="" also=() running=() scope=() dirty=() secret_ok=() fails=() f c
+  local merge=0 notests=0 fresh=0 brief="" report="" also=() running=() scope=() dirty=() secret_ok=() fails=() f c
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --merge) merge=1; shift ;;
       --no-tests) notests=1; shift ;;
+      --fresh-tests) fresh=1; shift ;;
+      --brief) brief="${2:-}"; shift 2 ;;
       --also) also+=("${2:-}"); shift 2 ;;
       --running) running+=("${2:-}"); shift 2 ;;
       --scope) scope+=("${2:-}"); shift 2 ;;
@@ -729,7 +1202,11 @@ cmd_accept() {
   [ -z "$report" ] || [ -f "$report" ] || die "accept: no such report file: $report"
   bad() { fails+=("$1"); echo "FAIL  $1"; }
   good() { echo "ok    $1"; }
-  full() { git -C "$REPO" rev-parse --verify -q "$1^{commit}" 2>/dev/null; }
+  if [ -n "$brief" ]; then
+    # Only a brief in the supervisor folder counts: workers cannot write there.
+    case "$(cd "$(dirname "$brief")" 2>/dev/null && pwd -P)/" in "$DIR"/*) ;; *) die "accept: --brief must be a file in $DIR" ;; esac
+    [ -f "$brief" ] || die "accept: no such brief: $brief"
+  fi
 
   echo "supervisor-check: accept $item at $sha"
   local head verified fsha
@@ -764,13 +1241,19 @@ cmd_accept() {
     local unknown=0
     while IFS= read -r c; do
       [ -n "$c" ] || continue
-      if printf '%s\n' ${mine[@]+"${mine[@]}"} | grep -qx "$c"; then continue; fi
+      if printf '%s\n' ${mine[@]+"${mine[@]}"} | grep -x "$c" > /dev/null; then continue; fi
       # A commit of a session accepted earlier, while another session's commit kept the verified head back.
       if grep -qx "$c" "$CHECK/accounted" 2>/dev/null; then continue; fi
-      if printf '%s\n' ${others[@]+"${others[@]}"} | grep -qx "$c"; then earliest="$c"; continue; fi
+      if printf '%s\n' ${others[@]+"${others[@]}"} | grep -x "$c" > /dev/null; then earliest="$c"; continue; fi
       unknown=1
-      bad "commit $(git -C "$REPO" log -1 --format='%h %s' "$c") is on $MAIN after the verified head and belongs to no named session (pass --also if this session made it, --running if a session that has not reported yet made it; otherwise it goes to the operator)"
+      bad "commit $(git -C "$REPO" log -1 --format='%h %s' "$c") is on $MAIN after the verified head and belongs to no named session"
+      x="$(git -C "$REPO" rev-parse --short "$c")"
+      echo "      this session made it: --also $x; a session that has not reported made it: --running $x;"
+      echo "      you or the operator made it: $(q "$SELF") adopt $(q "$DIR") $x --by supervisor|operator --reason '<why>'; nobody knows: ask the operator"
     done < <(git -C "$REPO" rev-list --first-parent "$verified..$head")
+    if [ "$unknown" -eq 1 ]; then
+      echo "      sessions running now: $(grep -E '\|[[:space:]]*(\*\*)?running' "$DIR/sessions.md" 2>/dev/null | awk -F'|' '{ gsub(/^[ \t]+|[ \t]+$/, "", $2); printf "%s%s", s, $2; s = ", " } END { if (!NR) printf "none" }')"
+    fi
     [ "$unknown" -eq 1 ] || good "every commit on $MAIN after the verified head is accounted for"
   else
     bad "the verified head ${verified:-<none>} is not an ancestor of $MAIN (history was rewritten, or setup never ran); tell the operator"
@@ -779,26 +1262,48 @@ cmd_accept() {
   # 3. Write scope of this session's commits.
   local changed="" outside=0
   for c in ${mine[@]+"${mine[@]}"}; do
-    if [ "$(git -C "$REPO" rev-list --parents -n 1 "$c" | wc -w | tr -d ' ')" -ge 3 ]; then
-      changed+="$(git -C "$REPO" diff --no-renames --name-only "$c^1" "$c")"$'\n'
-    else
-      changed+="$(git -C "$REPO" show --no-renames --name-only --format= "$c")"$'\n'
-    fi
+    changed+="$(files_of "$c")"$'\n'
   done
   changed="$(printf '%s' "$changed" | sed '/^$/d' | sort -u)"
+  local deny=() unclear=() given=(${scope[@]+"${scope[@]}"})
+  if [ -n "$brief" ]; then
+    local named; named="$(brief_scope "$brief")"
+    while IFS= read -r x; do [ -z "$x" ] || deny+=("$x"); done <<< "$(sed -n 's/^-//p' <<< "$named")"
+    while IFS= read -r x; do [ -z "$x" ] || unclear+=("$x"); done <<< "$(sed -n 's/^?//p' <<< "$named")"
+    named="$(sed -n 's/^+//p' <<< "$named")"
+    [ "${#deny[@]}" -eq 0 ] || echo "scope: the brief forbids: ${deny[*]}"
+    [ "${#unclear[@]}" -eq 0 ] || echo "scope: the brief also names, and this script cannot tell whether it allows: ${unclear[*]}"
+    if [ -n "$named" ]; then
+      echo "scope: from the brief: $(printf '%s' "$named" | tr '\n' ' ')"
+      [ "${#scope[@]}" -eq 0 ] || echo "WARN  --scope ${scope[*]} goes beyond the brief: that needs a decision recorded in state.md"
+      while IFS= read -r x; do scope+=("$x"); done <<< "$named"
+    else echo "scope: the brief's \"Write scope:\" names no path"; fi
+  fi
   if [ "${#scope[@]}" -eq 0 ]; then
     bad "no --scope given: pass the write scope from the session's brief"
   else
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       if [ -n "$REL" ] && matches "$f" "$REL"; then outside=1; bad "changed a file in the supervisor folder: $f"
-      elif ! matches "$f" "${scope[@]}"; then outside=1; bad "changed a file outside the write scope: $f"; fi
+      elif ! matches "$f" "${scope[@]}"; then outside=1; bad "changed a file outside the write scope: $f"
+      # The narrower entry wins: src/ allowed and src/auth/ forbidden, or the other way round.
+      elif [ "${#deny[@]}" -gt 0 ] && matches "$f" "${deny[@]}" && [ "$(longest "$f" "${deny[@]}")" -ge "$(longest "$f" "${scope[@]}")" ]; then
+        outside=1; bad "changed a file the brief forbids: $f"
+      elif [ "${#unclear[@]}" -gt 0 ] && matches "$f" "${unclear[@]}" && [ "$(longest "$f" "${unclear[@]}")" -gt "$(longest "$f" ${given[@]+"${given[@]}"})" ]; then
+        outside=1; bad "the brief names this place outside its plain lists: $f; read the brief, and only if it allows the file pass --scope with the same path"; fi
     done <<< "$changed"
     [ "$outside" -eq 1 ] || good "$(printf '%s\n' "$changed" | grep -c . || true) changed file(s), all inside the write scope"
   fi
 
   # 4. Main checkout clean, compared with the baseline.
   local dirtybad=0 path
+  # touches <path>: this session committed the path, or a file in the same folder (not the top).
+  touches() {
+    local dir="$1" p
+    for p in ${scope[@]+"${scope[@]}"}; do if matches "${dir%/}" "$p" || [[ "$p" == "$dir"* ]]; then return 0; fi; done
+    case "$dir" in */) ;; */*) dir="${dir%/*}/" ;; esac
+    printf '%s\n' "$changed" | awk -v d="$dir" '$0 == d || (d ~ /\/$/ && index($0, d) == 1) { f = 1 } END { exit !f }'
+  }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     grep -qxF -- "$line" "$CHECK/status-baseline" 2>/dev/null && continue
@@ -807,57 +1312,78 @@ cmd_accept() {
     # An untracked folder is listed once ("?? plans/"): accept it when the supervisor folder is inside.
     if [ -n "$REL" ] && [[ "$REL/" == "$path"* ]] && [[ "$path" == */ ]]; then continue; fi
     if [ "${#dirty[@]}" -gt 0 ] && matches "${path%/}" "${dirty[@]}"; then continue; fi
+    # Someone else's stray file says nothing about this session. One where it committed, or in
+    # its scope, may be a file it forgot to add: the tests here would pass only because of it.
+    if [ "${line:0:2}" = '??' ] && ! touches "$path"; then
+      echo "WARN  untracked in the main checkout, not in this session's scope: $path (if it will stay: $(q "$SELF") baseline $(q "$DIR") --add $(q "$path") --reason '<why>')"; continue
+    fi
     dirtybad=1; bad "main checkout is not clean: $line"
   done < <(git -C "$REPO" status --porcelain)
   [ "$dirtybad" -eq 1 ] || good "main checkout is clean (beyond the baseline)"
 
   # 5. Tests.
-  local tests="no-tests" out rc
+  local tests="no-tests" out rc reuse counts="" base
   if [ "$notests" -eq 1 ]; then echo "skip  tests (--no-tests)"
   elif [ -z "$TESTCMD" ]; then echo "skip  tests (no test command; run setup with --test)"
   elif [ "$(git -C "$REPO" rev-parse --abbrev-ref HEAD)" != "$MAIN" ]; then
     bad "the checkout at $REPO is not on $MAIN, so the tests would not run on main"
+  elif [ "$fresh" -eq 0 ] && reuse="$(reusable_run)"; then
+    good "tests reused from $(at "$reuse"): the same command passed on exactly this content (--fresh-tests runs them again)"; tests="reused"
   else
     # One heavy command at a time on the machine: wait for a session's run instead of overlapping it.
     out="$("$HR" --holder 2>/dev/null)"
     [ -z "$out" ] || echo "wait  tests: another heavy run holds the lock, $out"
     out="$(cd "$REPO" && "$HR" --timeout "$LOCK_WAIT_SECONDS" -c "$TESTCMD" 2>&1)"; rc=$?
     printf '%s\n' "$out" | tail -n 15 | sed 's/^/      | /'
-    if [ "$rc" -eq 0 ]; then good "test command exited 0 (compare the count above with the baseline in state.md)"; tests="tests"
-    elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && printf '%s\n' "$out" | grep -q '^heavy-run: '; then
+    if [ "$rc" -eq 0 ]; then good "test command exited 0"; tests="tests"
+    elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && grep -q '^heavy-run: ' <<< "$out"; then
       bad "tests (heavy-run lock not free): the test command did not run; the heavy-run line above says why. Run accept again once it is free"
     else bad "test command exited $rc"; fi
+    counts="$(printf '%s\n' "$out" | test_counts)"; base="$(num "$(cat "$CHECK/tests-baseline" 2>/dev/null)")" || base=""
+    if [ -z "$counts" ]; then echo "TESTS: count not recognised; compare the output above with the baseline in state.md"
+    else
+      echo "TESTS: ${counts% *}/${counts#* } (baseline ${base:-none yet})"
+      [ -z "$base" ] || [ "${counts% *}" -ge "$base" ] || echo "WARN  fewer tests passed than at the last confirmed item ($base): the report must say why"
+    fi
   fi
 
   # 6. Evidence for the lines the report cites.
   if [ -n "$report" ]; then
     local cites cite cf cl shown=0
-    cites="$(grep -oE '[A-Za-z0-9_./@~+-]+\.[A-Za-z0-9]+:[0-9]+' "$report" | sort -u | head -n 30)"
+    cites="$(grep -oE '[A-Za-z0-9_./@~+-]+\.[A-Za-z0-9]+:[0-9]+(@[0-9a-f]{7,40})?' "$report" | sort -u | head -n 30)"
+    # The commits of this session: the named ones, and those a named merge brought in.
+    local own=""
+    for c in ${mine[@]+"${mine[@]}"}; do own+="$c"$'\n'; ! is_merge "$c" || own+="$(git -C "$REPO" rev-list "$c^1..$c")"$'\n'; done
     if [ -n "$cites" ]; then
       echo "EVIDENCE: lines on $MAIN that the report cites. Compare each with the report's claim:"
       while IFS= read -r cite; do
         cf="${cite%:*}"; cl="${cite##*:}"; cf="${cf#./}"
-        local abs=0 try
+        local abs=0 try at_rev="$head" at_name="$MAIN" at_tag=""
+        case "$cl" in *@*)
+          at_name="${cl#*@}"; cl="${cl%%@*}"; at_tag="@$at_name"
+          at_rev="$(full "$at_name")" && grep -qx "$at_rev" <<< "$own" \
+            || { bad "cited commit $at_name is not one of this session's: $cite"; continue; } ;;
+        esac
         case "$cf" in "$REPO"/*) cf="${cf#"$REPO"/}" ;; esac
         case "$cf" in /*) abs=1 ;; esac
         # A worktree path, an absolute path or a URL: drop leading parts until a file on main matches.
         try="${cf#/}"; try="${try#/}"
-        while ! git -C "$REPO" cat-file -e "$head:$try" 2>/dev/null; do
+        while ! git -C "$REPO" cat-file -e "$at_rev:$try" 2>/dev/null; do
           case "$try" in */*) try="${try#*/}" ;; *) try=""; break ;; esac
         done
         if [ -z "$try" ]; then
           # Only a path given relative to the repository is a claim the script can refute.
           case "$abs:$cf" in
-            0:*/*) bad "cited file does not exist on $MAIN: $cite" ;;
-            *) echo "      not checked: $cite (no such path on $MAIN; open it yourself)"; shown=1 ;;
+            0:*/*) bad "cited file does not exist on $at_name: $cite" ;;
+            *) echo "      not checked: $cite (no such path on $at_name; open it yourself)"; shown=1 ;;
           esac
           continue
         fi
-        if [ "$cl" -lt 1 ] || [ "$(git -C "$REPO" show "$head:$try" | awk 'END { print NR }')" -lt "$cl" ]; then
-          bad "cited line does not exist on $MAIN: $cite"; continue
+        if [ "$cl" -lt 1 ] || [ "$(git -C "$REPO" show "$at_rev:$try" | awk 'END { print NR }')" -lt "$cl" ]; then
+          bad "cited line does not exist on $at_name: $cite"; continue
         fi
         shown=1
-        git -C "$REPO" show "$head:$try" | awk -v f="$try" -v n="$cl" 'NR >= n - 1 && NR <= n + 1 { printf "      %s:%d%s %s\n", f, NR, (NR == n ? ">" : " "), $0 }'
+        git -C "$REPO" show "$at_rev:$try" | awk -v f="$try$at_tag" -v n="$cl" 'NR >= n - 1 && NR <= n + 1 { printf "      %s:%d%s %s\n", f, NR, (NR == n ? ">" : " "), $0 }'
       done <<< "$cites"
       [ "$shown" -eq 1 ] || echo "      (no cited line could be shown)"
     else
@@ -866,26 +1392,10 @@ cmd_accept() {
   fi
 
   # 7. Secrets in the report and in what this session added to main. Never print the value.
-  local hits="" hit where
+  local hits=""
   [ -z "$report" ] || hits="$("$SCAN" "$report" 2>&1)"
-  for c in ${mine[@]+"${mine[@]}"}; do
-    if [ "$(git -C "$REPO" rev-list --parents -n 1 "$c" | wc -w | tr -d ' ')" -ge 3 ]; then
-      hits+=$'\n'"$(git -C "$REPO" diff --no-renames -U0 "$c^1" "$c" | "$SCAN" --diff 2>&1)"
-    else
-      hits+=$'\n'"$(git -C "$REPO" show --no-renames -U0 --format= "$c" | "$SCAN" --diff 2>&1)"
-    fi
-  done
-  local secretbad=0
-  while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    where="${hit%: *}"
-    if [ "${#secret_ok[@]}" -gt 0 ] && printf '%s\n' "${secret_ok[@]}" | grep -qxF -- "$where"; then
-      echo "skip  possible secret at $where (--secret-ok)"; continue
-    fi
-    secretbad=1
-    bad "possible secret ($( printf '%s' "$hit" | sed 's/.*: //')) at $where; the value is not shown. Do not print it. If it may be real, it goes to the operator (rotate it, and whether to remove it from history). Only a clear false positive: run accept again with --secret-ok $where"
-  done < <(printf '%s\n' "$hits" | sort -u)
-  [ "$secretbad" -eq 1 ] || good "no likely secret in the report or in the lines this session added"
+  for c in ${mine[@]+"${mine[@]}"}; do hits+=$'\n'"$(added_by "$c" | "$SCAN" --diff 2>&1)"; done
+  ! judge_hits "$hits" ${secret_ok[@]+"${secret_ok[@]}"} || good "no likely secret in the report or in the lines this session added"
 
   if [ "${#fails[@]}" -gt 0 ]; then
     rm -f "$CHECK/pending/$item"
@@ -896,7 +1406,7 @@ cmd_accept() {
   local newv="$head"
   [ -z "$earliest" ] || newv="$(git -C "$REPO" rev-parse "$earliest^")"
   mkdir -p "$CHECK/pending"
-  printf 'head=%s\nsha=%s\nverified=%s\ntests=%s\nmine=%s\n' "$head" "$(git -C "$REPO" rev-parse --short "$fsha")" "$newv" "$tests" "${mine[*]}" > "$CHECK/pending/$item"
+  printf 'head=%s\nsha=%s\nverified=%s\ntests=%s\ncount=%s\nmine=%s\n' "$head" "$(git -C "$REPO" rev-parse --short "$fsha")" "$newv" "$tests" "${counts% *}" "${mine[*]}" > "$CHECK/pending/$item"
   echo "RESULT: CHECKS PASS. $item is NOT recorded yet."
   echo "Next, in order:"
   echo "  1. Compare every EVIDENCE line above with what the report claims about it. A mismatch fails the report."
@@ -917,10 +1427,184 @@ cmd_confirm() {
     echo "supervisor-check: $MAIN moved since accept passed for $item; run accept again" >&2; exit 1
   fi
   sed -n 's/^verified=//p' "$p" > "$CHECK/verified-head"
+  sed -n 's/^count=//p' "$p" | grep . > "$CHECK/tests-baseline.new" && mv "$CHECK/tests-baseline.new" "$CHECK/tests-baseline" || rm -f "$CHECK/tests-baseline.new"
   sed -n 's/^mine=//p' "$p" | tr ' ' '\n' | sed '/^$/d' >> "$CHECK/accounted"
   printf '%s\t%s\t%s\t%s\n' "$item" "$(sed -n 's/^sha=//p' "$p")" "$(date '+%Y-%m-%d %H:%M')" "$(sed -n 's/^tests=//p' "$p")" >> "$DIR/accepted.tsv"
   rm -f "$p"
   echo "supervisor-check: $item recorded in accepted.tsv; verified head is now $(git -C "$REPO" rev-parse --short "$(cat "$CHECK/verified-head")"). Now mark $item done in state.md."
+}
+
+cmd_archive_decisions() {
+  local dry=0
+  case "${1:-}" in "") ;; --dry-run) dry=1 ;; *) die "usage: archive-decisions <dir> [--dry-run]" ;; esac
+  [ -f "$DIR/state.md" ] || die "archive-decisions: no $DIR/state.md"
+  command -v python3 > /dev/null 2>&1 || die "archive-decisions needs python3"
+  python3 -I - "$DIR" "$dry" <<'PY'
+import datetime, os, re, sys
+
+d, dry = sys.argv[1], sys.argv[2] == "1"
+path, arch = os.path.join(d, "state.md"), os.path.join(d, "state-archive.md")
+text = open(path, encoding="utf-8").read()
+lines = text.splitlines(keepends=True)
+start = next((i for i, l in enumerate(lines) if re.match(r"## Decisions\b", l)), None)
+if start is None:
+    print("supervisor-check: state.md has no \"## Decisions\"; nothing to archive")
+    sys.exit(0)
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+
+# Items not done: the ID or label that starts each row of the Items table, unless its status
+# column says done. Without a status column every row counts as open, and so does a bullet.
+open_ids, in_items, col, name, rows = set(), False, None, 0, 0
+for i, l in enumerate(lines):
+    if l.startswith("## "):
+        in_items, col = l.startswith("## Items"), None
+    elif in_items and re.match(r"[-*] \S*\d", l):
+        open_ids.add(re.match(r"[-*] \W*([\w.-]*\w)", l).group(1))
+    elif in_items and l.startswith("|"):
+        cells = [c.strip().strip("*`~ ") for c in l.strip().strip("|").split("|")]
+        # A line above |---| is a header: a second table may have other columns.
+        if col is None or (i + 1 < len(lines) and re.fullmatch(r"\|[-:| ]+\|?\s*", lines[i + 1])):
+            col = next((i for i, c in enumerate(cells) if re.match(r"(status|trạng thái)\b", c, re.I)), -1)
+            name = next((i for i, c in enumerate(cells) if re.match(r"(item|id|phase|milestone|mục|hạng mục)\b", c, re.I)), 1 if col == 0 and len(cells) > 1 else 0)
+            continue
+        # The rest reads the name from the first cell.
+        cells[0], status = cells[name] if name < len(cells) else "", cells[col] if 0 <= col < len(cells) else ""
+        if not cells[0] or re.fullmatch(r"[-: ]+", cells[0]):
+            continue
+        rows += 1
+        # "M1 MVP", "billing-p03": the first word; "Phase 2: API": both; "Login page": all of it.
+        m = re.match(r"\S*\d[\w.-]*(?=$|[\s:(,])|\S+ \d[\w.]*|[^:(]+", cells[0])
+        ident = m.group(0).strip().rstrip(".:") if m else cells[0]
+        if not (re.match(r"(done|xong|hoàn thành|cancelled)\b", status, re.I) or re.search(re.escape(ident) + r" DONE\b", status)):
+            open_ids.add(ident)
+if not rows:
+    print("supervisor-check: no item can be read from a table under \"## Items\" in state.md, so nothing is archived: whether a decision is still needed cannot be told")
+    sys.exit(0)
+try:
+    accepted = {l.split("\t")[0] for l in open(os.path.join(d, "accepted.tsv"), encoding="utf-8")}
+except OSError:
+    accepted = set()
+
+# Questions and actions the operator has not closed yet.
+waiting = set()
+try:
+    files = [open(os.path.join(d, "ledger.path"), encoding="utf-8").readline().strip()]
+except OSError:
+    files = [os.path.join(d, "pending-decisions.md")]
+for f in files + [os.path.join(d, "operator-actions.md")]:
+    try:
+        waiting.update(re.findall(r"^## ([DA]\d+) · (?:.* · )?OPEN · ", open(f, encoding="utf-8").read(), re.M))
+    except OSError:
+        pass
+
+def still_open(entry):
+    if re.search(r"\bidea D\d+\b.*\bopen\b", entry, re.I | re.S) or waiting & set(re.findall(r"\b[DA]\d+\b", entry)):
+        return True
+    for ident in open_ids:
+        for m in re.finditer(r"(?<!\w)" + re.escape(ident) + r"((?:-\w+)*)(?!\w)", entry, re.I):
+            parts = m.group(1).split("-")[1:]
+            # M1-p04-review belongs to M1-p04: done when any prefix of it was accepted.
+            if not parts or not any("-".join([ident] + parts[:n]) in accepted for n in range(1, len(parts) + 1)):
+                return True
+        m = re.fullmatch(r"(\D*?)(\d+)", ident)
+        if m:
+            word, num = re.escape(m.group(1).strip()), int(m.group(2))
+            # "M0-M5", "phases 2 to 4", "phases 1, 2 and 3".
+            for a, b in re.findall(word + r"s?\s*(\d+)\s*(?:-|–|to|đến)\s*(?:" + (word or "(?!)") + r")?\s*(\d+)", entry, re.I) if word else ():
+                if int(a) <= num <= int(b):
+                    return True
+            if word and re.search(word + r"s?\s+(?:\d+\s*(?:,|and|và|\+|/)\s*)+" + m.group(2) + r"\b", entry, re.I):
+                return True
+    # A part named alone ("p24 verified") is finished only when some item's part of that name is.
+    return any(not any(a.endswith("-" + p) for a in accepted) for p in re.findall(r"(?<![\w-])p\d+\b", entry))
+
+# What the operator decided stays: the script cannot tell a one-time answer from a policy that
+# only mentions a finished item. A standing rule stays whoever wrote it.
+OPERATOR = re.compile(r"[-*] \W*\d{4}-\d\d-\d\d(?: \d\d:\d\d)?\W*operator\b", re.I)
+RULE = re.compile(r"from now|from then on|from here on|\brules?\b|\b(?:future|later|every|all|each|any) (?:\w+ )?(?:briefs?|sessions?|workers?|cooks?|reviews?|phases?|items?|milestones?|runs?)\b|\balways\b|\bnever\b|từ nay|từ giờ|quy tắc|luôn", re.I)
+def standing(entry):
+    return bool(RULE.search(entry) or OPERATOR.match(entry))
+
+DELEGATED = re.compile(r"\[keep\]|delegat|scope:|\bcovers\b|authori[sz]|ủy quyền|uỷ quyền", re.I)
+limit = datetime.date.today() - datetime.timedelta(days=3)
+entries, head = [], []
+for l in lines[start + 1:end]:
+    if re.match(r"[-*] ", l):
+        entries.append([l])
+    elif entries and (not l.strip() or l[0] in " \t"):
+        entries[-1].append(l)          # wrapped lines and paragraphs belong to their entry
+    elif entries:
+        entries.append([l])            # other text stays where it is
+    else:
+        head.append(l)
+keep, move = [], []
+for e in entries:
+    whole = "".join(e)
+    m = re.match(r"[-*] \**(\d{4})-(\d\d)-(\d\d)", whole)
+    try:
+        old = bool(m) and datetime.date(*map(int, m.groups())) < limit
+    except ValueError:
+        old = False
+    (move if old and not DELEGATED.search(whole) and not still_open(whole) and not standing(whole) else keep).append(whole)
+
+size = len(text.encode())
+moved = sum(len(e.encode()) for e in move)
+print(f"supervisor-check: {len(move)} decision(s) {'can be' if dry else ''}{' ' if dry else ''}archived, {len([e for e in keep if e.strip()])} kept; state.md {size // 1024} KB -> {(size - moved) // 1024} KB")
+if dry or not move:
+    sys.exit(0)
+
+def write(p, s):
+    with open(p + ".new", "w", encoding="utf-8") as f:
+        f.write(s); f.flush(); os.fsync(f.fileno())
+    os.replace(p + ".new", p)
+
+# Archive first: when this stops half-way, an entry is in both files, never in neither, and the
+# next run does not add it twice.
+try:
+    old = open(arch, encoding="utf-8").read()
+except OSError:
+    old = "# Archived decisions\n\nMoved from state.md by `supervisor-check.sh archive-decisions`, unchanged. They still hold.\n\n"
+if not old.endswith("\n"):
+    old += "\n"
+move = [e if e.endswith("\n") else e + "\n" for e in move]
+write(arch, old + "".join(e for e in move if ("\n" + e) not in old))
+note = "Older decisions: `state-archive.md` (still in force; search it before you ask the operator again).\n"
+if note not in head:
+    head = ["\n", note, "\n"] + [l for l in head if l.strip()]
+write(path + ".bak", text)
+if open(path, encoding="utf-8").read() != text:
+    sys.exit("supervisor-check: state.md changed meanwhile and was left as it is; run archive-decisions again")
+write(path, "".join(lines[:start + 1] + head + keep + lines[end:]))
+PY
+}
+
+cmd_reopen() {
+  [ "$#" -eq 0 ] || die "usage: reopen <dir>"
+  load_conf
+  local ledger head verified pid
+  ledger="$(head -n 1 "$DIR/ledger.path" 2>/dev/null)"
+  case "$ledger" in "$DIR"/pending-decisions.final*) ;; *) die "reopen: this supervision was not finished (its ledger ${ledger:-is missing}); run resume instead" ;; esac
+  for pid in "$DIR/.pending-state/pid" "$DIR/.worker-watch/pid"; do
+    pid="$(cat "$pid" 2>/dev/null)"
+    [ -z "$pid" ] || ! ps -p "$pid" -o command= 2>/dev/null | grep -q -- "-watch.sh watch" || die "reopen: a watcher of this folder still runs (PID $pid); run resume instead"
+  done
+  ! grep -qE '\|[[:space:]]*(\*\*)?running' "$DIR/sessions.md" 2>/dev/null || die "reopen: sessions.md still has a running session; stop it and mark the row first"
+  head="$(git -C "$REPO" rev-parse "$MAIN")"; verified="$(cat "$CHECK/verified-head" 2>/dev/null)"
+  echo "supervisor-check: reopen $DIR"
+  echo "accepted before: $(grep -c . "$DIR/accepted.tsv" 2>/dev/null || true) item(s), kept"
+  if [ -n "$verified" ] && git -C "$REPO" merge-base --is-ancestor "$verified" "$head" 2>/dev/null; then
+    echo "commits on $MAIN since the end ($(git -C "$REPO" rev-list --first-parent --count "$verified..$head")); nobody checked them, so look at what they change before new work builds on them:"
+    git -C "$REPO" log --first-parent --format='  %h %an %s' "$verified..$head" | head -n 50
+  else echo "WARN: the old verified head ${verified:-<none>} is not an ancestor of $MAIN: its history was rewritten. Tell the operator."; fi
+  echo "$head" > "$CHECK/verified-head"
+  [ ! -f "$CHECK/status-baseline" ] || cp "$CHECK/status-baseline" "$CHECK/status-baseline.bak"
+  git -C "$REPO" status --porcelain > "$CHECK/status-baseline"
+  rm -rf "$CHECK/pending" "$CHECK/fingerprint" "$CHECK/last-resume"
+  echo "verified head is now $(git -C "$REPO" rev-parse --short "$head"); baseline: $(grep -c . "$CHECK/status-baseline" || true) path(s) modified or untracked"
+  echo "Next, in order:"
+  echo "  1. $(q "$PW") init $(q "$DIR") --session <this session's name>   (brings back the questions still open)"
+  echo "  2. In state.md: this session's name and \"loop: running\" in Config, the script paths preflight prints now, the new items in Items."
+  echo "  3. $(q "$PW") watch $(q "$DIR")   (with run_in_background), then resume --full"
 }
 
 cmd_accepted() { [ -s "$DIR/accepted.tsv" ] && cat "$DIR/accepted.tsv"; return 0; }
@@ -993,9 +1677,13 @@ case "$cmd" in
   setup) cmd_setup "$@" ;;
   grant-script) cmd_grant_script "$@" ;;
   secrets-marker) cmd_secrets_marker ;;
-  resume) cmd_resume ;;
+  resume) cmd_resume "$@" ;;
+  baseline) cmd_baseline "$@" ;;
+  adopt) cmd_adopt "$@" ;;
   accept) cmd_accept "$@" ;;
   confirm) cmd_confirm "$@" ;;
   accepted) cmd_accepted ;;
+  reopen) cmd_reopen "$@" ;;
+  archive-decisions) cmd_archive_decisions "$@" ;;
   *) usage; exit 2 ;;
 esac

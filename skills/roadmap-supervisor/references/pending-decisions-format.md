@@ -9,10 +9,11 @@ ledger keeps it. The dialog is only a shortcut.
 - Live ledger: `~/supervisor/<project>--<session>.md` (`SUPERVISOR_HOME` overrides the folder).
   `<dir>/ledger.path` names it; every command reads it through that file. It holds only OPEN
   items, and the operator edits it by hand.
-- `<dir>/pending-decisions.archive.md`: recorded items, ANSWERED, oldest first.
+- `<dir>/pending-decisions.archive.md`: closed items, oldest first: ANSWERED, CANCELLED or
+  `SUPERSEDED by D<m>`. Only ANSWERED is an operator answer.
 - `<dir>/pending-decisions.final.md`: the ledger after `close`, with the items still OPEN.
 
-Write the ledger only through `add`, `record` and `seen`, never with Edit, Write or a redirect into the file (to add, write the item to a file with the Write tool and pass it to `add --file`);
+Write the ledger only through `add`, `record`, `seen`, `cancel` and `supersede`, never with Edit, Write or a redirect into the file (to add, write the item to a file with the Write tool and pass it to `add --file`);
 the one exception is a `Conflict:` line (below). Read it only through `answers` and `list`.
 
 ## Item
@@ -54,6 +55,13 @@ chat `D<n> seen`, run `seen <dir> D<n>`; a `Seen: [x]` set in the file needs no 
 both, verbatim with time and channel, on a `Conflict:` line above `Seen:`, keep `Answer:`
 empty, run `synced` in the same Bash call, and ask the operator in chat to confirm one.
 
+## Cancelling and asking anew
+
+`cancel` only a question whose answer no longer changes anything (the item was dropped, the
+facts settled it); `supersede` one whose options or facts changed. Tell the operator in one
+line which `D<n>` went and why. Neither is an answer: never cancel to go on with the option you
+recommended. An item the operator has already answered in the file is refused: record it.
+
 ## Commands
 
 ```bash
@@ -64,6 +72,8 @@ $W add     <dir> --file <dir>/questions/<topic>.txt   # prints D<n>; the file is
                               # the Write tool: scope line, question, options, Chặn:
 $W record  <dir> D3 chat 'A'  # or: dialog '<text>', or: file
 $W seen    <dir> D3
+$W cancel    <dir> D3 --reason '<why>'   # not needed any more; refused once it has an answer
+$W supersede <dir> D3 --file <path>      # ask it anew; prints the new D<n>, D3 is closed
 $W answers <dir>              # full block of each OPEN item with an answer
 $W list    <dir>              # D<n> · <scope> · unseen|seen|answered · <question>
 $W line    <dir>              # footer; end every turn with it while it prints anything
@@ -72,6 +82,8 @@ $W close   <dir>              # stops the watcher, moves the ledger to pending-d
 $W stop    <dir>              # stops the watcher, restores the tab label
 $W action-add  <dir> --file <dir>/actions/<topic>.txt  # prints A<n>; see "Operator actions"
 $W action-done <dir> A1 '<the operator's words>'       #   in operator-gate.md
+$W action-cancel    <dir> A1 --reason '<why>'
+$W action-supersede <dir> A1 --file <path>  # prints the new A<n>
 $W action-list <dir>          # A<n> · <title> for each OPEN action
 ```
 

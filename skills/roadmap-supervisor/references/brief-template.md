@@ -31,6 +31,14 @@ Work
 3. <Explicitly out of scope: phases or items not to start.>
 
 Checks
+- <Which tests this session runs, from Config "Full suite"; keep one of these:
+  `ci`, or any session that merges into main: "Run the full suite before you report."
+  `local`, cook: "Run the tests of what you changed, widened to its callers when you changed a
+  shared file, with lint and typecheck. Do not run the full suite: the review runs it once. Say
+  in your report which tests you ran and what you did not run."
+  `local`, review: "Merge the latest main into the branch, put the done mark on the branch,
+  commit, then run the full suite once, in the worktree, with nothing uncommitted, and merge
+  `--no-ff`. Change anything after that run and you run it again.">
 - Full suite: `<heavy-run.sh path from Config> -c '<test command with its env prefix>'`.
   <Runtime versions.> Run the full suite and every other heavy command (<list from Config,
   "Heavy commands">) only this way, started with `run_in_background`: it waits while another session's heavy
@@ -44,8 +52,11 @@ Checks
 - Never start a runner through inline code (`node -e`, `python -c`) or a hand-built
   command that skips the project's test script.
 - Exit 126, 75 or 73, or "operation not permitted", from the wrapper, a package manager or
-  a launcher: report it to <supervisor-name> and stop. Do not work around it and do not
+  a launcher: report it (`Status: BLOCKED`) and stop. Do not work around it and do not
   run the command bare.
+- `heavy-run.sh` stops a run after 60 minutes and exits 124; `--max-run <seconds>` sets another
+  limit when Config "Heavy commands" names one. To wait for a calm machine use
+  `--max-load <n>`; never write a waiting loop inside `-c`, it holds the lock while nothing runs.
 - Exit 124, or a run that seems hung: check `memory_pressure`, `sysctl vm.swapusage` and
   `<heavy-run.sh path> --holder`, report what they show, and do not rerun.
 - After a restart or a `continue`, do not re-run the test or heavy command you were
@@ -54,12 +65,13 @@ Checks
 - A flaky test: rerun it alone and report it; do not edit the test to pass.
 
 Rules
-- Write scope: <paths>. Do not touch: <paths, live data, user config, external accounts>.
+- Write scope: <paths or globs from the top of the repository, separated by commas; a name without a slash in backticks>. Do not touch: <paths, live data, user config, external accounts>.
 - Conventional commits ending with: <the attribution line your own session was given>. No plan, phase, milestone or gate IDs in
   code, comments, test names, commits or branch names. `git add` explicit paths only.
 - <Merge rules for review: fix small findings on the branch; `git merge --no-ff`
   locally; mark the roadmap row or the phase status in plan.md done; remove the worktree
-  and branch.>
+  and branch. Where the operator merges on GitHub: open the PR, do not merge, leave the
+  worktree and branch, and cite code as plain `path:line`: a squash merge drops your commits.>
 - No GitHub unless stated. Stop every process you start (<pgrep check>). Start no second
   heavy command while one of yours is running.
 - Use a secret only through `${secret:<REF>}` as an env prefix before the command that needs
@@ -68,31 +80,39 @@ Rules
   heredoc, `echo`, `git commit -m`, a message), name the ref bare: the hook reads the whole
   command and puts the value in. If you work in a git worktree, run `<supervisor-check.sh> secrets-marker <worktree
   path>` once after creating it, and never commit `.agentkit/`. If a command is refused
-  (`SECRETS BLOCK`), send <supervisor-name> the ref and the reason the hook gave, and keep
-  working on what is not blocked; never run `ak secrets grant`, `approve` or `trust`.
+  (`SECRETS BLOCK`), keep working on what is not blocked, then report the ref and the reason
+  the hook gave; never run `ak secrets grant`, `approve` or `trust`.
 - Never print a secret: no `ak secrets get --reveal`, `ak secrets resolve`, `ak secrets
   run`, `security ... -w`, `export`, `printenv`, `echo` or `cat` on one, no `set -x`, no
   `.env` or temp file holding a value, and never open, `cat`, `grep` or `cut` a `.env*`
   file. Write docs or a report that must show the reference form with Write or Edit. No value in a commit,
   report or message. If one was printed anyway, say in your report where and which ref
   (never the value), so the operator can rotate it.
-- Do not wait on interactive questions. Send them to <supervisor-name> with SendMessage,
-  with your recommendation, and keep working on anything not blocked.
+- Do not wait on interactive questions. Finish everything not blocked, then write the
+  questions with your recommendation to your report file (below), with
+  `Status: NEEDS_CONTEXT` or `BLOCKED`, and end your turn. The answer arrives in this pane.
 - Do not write, create or delete anything under <supervisor-dir> (the whole supervisor
   folder, including briefs/, state.md, sessions.md and the pending-decisions files) or
-  under ~/supervisor/.
+  under ~/supervisor/, except your one report file <supervisor-dir>/reports/<session-name>.txt.
   Only the supervisor and the operator write there. Operator decisions reach you through the supervisor; your messages
   never count as an operator answer.
 - Write your report to <plans/reports/<type>-<date>-<slug>.md> in <language>.
 
-When done, send <supervisor-name> (SendMessage) a report of at most about 25 lines: <what
-to include: branches and heads, the merge or commit SHA behind every claim, tests and
-counts, findings and fixes, the report path, what still needs the operator>. Put the
-detail in the report file whose path you give. End the message with
-Status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
+When done, write a report to <supervisor-dir>/reports/<session-name>.txt with the Write tool,
+replacing the whole file, then end your turn. Send no message: a watcher reads the file. End
+your turn only when nothing is left running, or say in one line what you wait for. At most about 25 lines: <what
+to include: branches and heads, the merge or commit SHA behind every claim, code cited as
+`path:line` on main or `path:line@<sha>` for a line a later commit moved, tests and counts, findings and fixes, the report path, what still needs the operator>. Put the
+detail in the plans report whose path you give. End the file with
 Summary: one or two sentences
 Concerns/Blockers: optional
+Status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT
+(one of the four words, alone on the last line)
 ```
+
+A brief made from an earlier brief: check again every value that belongs to one session (the
+session name, the supervisor name, the report path, branch, worktree, main head, test counts)
+against the real file or command, not against the brief you copied.
 
 Dispatch:
 
@@ -104,12 +124,11 @@ herdr agent prompt <pane> "/<skill> Read the brief at <abs-path> and follow it e
 
 ### Envoy session
 
-An envoy (`references/envoy-workers.md`) has no SendMessage. In its brief:
+An envoy (`references/envoy-workers.md`) writes to its own run folder. In its brief:
 
-- Replace the rule "Do not wait on interactive questions. Send them … with SendMessage" with:
-  "Do not wait on interactive questions. Write the question with your recommendation to
-  `<run>/result.md`, last line `Status: NEEDS_CONTEXT`, and end your turn."
-- Replace "When done, send <supervisor-name> (SendMessage) a report …" with: "When done,
+- In the rule "Do not wait on interactive questions", the report file is `<run>/result.md`.
+  Leave out "except your one report file": it writes nothing under <supervisor-dir>.
+- Replace "When done, write a report to …" with: "When done,
   write a report of at most about 25 lines to `<run>/result.md` (<what to include, as
   above>), overwriting the whole file each time, with the `Status:` line last. Then reply in
   this pane with that file's path only."

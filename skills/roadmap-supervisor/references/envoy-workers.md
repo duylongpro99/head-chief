@@ -109,7 +109,7 @@ tool, then:
 <envoy-session.sh> send <run> "Read <abs-path of the answer file> and continue; rewrite <run>/result.md when done."
 ```
 
-and handle that `send` as "Dispatch" says. This replaces every "SendMessage the same session"
+and handle that `send` as "Dispatch" says. This replaces every "Answering a session"
 and "ask once" in `references/monitoring-loop.md` for an envoy row.
 
 ## Stop

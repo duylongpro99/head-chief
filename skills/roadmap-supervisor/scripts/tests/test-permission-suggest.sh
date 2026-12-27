@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for permission-suggest.py against a temporary log, settings and a stub pending-watch.sh.
 # No model, no real settings, no real ledger.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PS=(python3 -I "$HERE/../permission-suggest.py")

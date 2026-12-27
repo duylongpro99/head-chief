@@ -17,13 +17,13 @@ The quality bar has two parts:
 - Every item it reports as done is done on the main branch, backed by a commit it checked.
 - Nothing it started is left running.
 
-In this file, `<dir>` is the supervisor folder, and `pending-watch.sh`, `supervisor-check.sh`,
-`heavy-run.sh`, `envoy-session.sh`, `create-session.sh` and `stop-session.sh` mean the absolute paths recorded in `<dir>/state.md`.
+In this file, `<dir>` is the supervisor folder, and each script name (`supervisor-check.sh`,
+`worker-watch.sh`, `create-session.sh`, ...) means its absolute path recorded in `<dir>/state.md`.
 
 ## Done when
 
 - Either every requested milestone row or phase is marked done on the main branch, each with a line in `<dir>/accepted.tsv`, or the operator has ended the supervision and the final report lists the decisions still open. A pause that waits for the operator is not done.
-- No session or process you or your sessions started is still running, including the `pending-watch.sh` watcher.
+- No session or process you or your sessions started is still running, including both watchers (`pending-watch.sh`, `worker-watch.sh`) and an overnight mode.
 - The final report lists every OPEN item from `pending-watch.sh list <dir>` and every open action from `pending-watch.sh action-list <dir>`.
 - `follow-ups.md` lists the deferred work, and the operator has a final report.
 - The project's post-merge steps in `state.md` Config have been run.
@@ -36,10 +36,10 @@ Start every session with `create-session.sh`, run from the session directory (se
 
 The loop prompt names the supervisor folder. Without a loop prompt, look for
 `plans/*-supervisor/state.md` that belongs to this work, and ask the operator if more than
-one matches. When `<dir>/state.md` exists, never run Start again. Rebuild state instead:
+one matches. When `<dir>/state.md` exists, never run Start again (new items after a Finish: "Reopen" in `references/monitoring-loop.md`). Rebuild state instead:
 
-1. Read `<dir>/state.md` and `<dir>/sessions.md`.
-2. Run `supervisor-check.sh resume <dir>`. Do every line under "DO now", in order, and keep to the rules it prints at the end. Do not Read the whole ledger.
+1. Run `supervisor-check.sh resume <dir>`; after a compaction or a restart, with `--full`. If it prints `NO CHANGE`, do its `Next:` line and stop here.
+2. Read `<dir>/state.md` and `<dir>/sessions.md` when their text is not in this conversation. Do every line under "DO now", in order, and keep to the rules it prints at the end. Do not Read the whole ledger.
 3. If the text of `references/monitoring-loop.md` or `references/operator-gate.md` is not in this conversation (not Read since the last compaction or restart), read that file in full. The same goes for `references/brief-template.md` before a brief, `references/operator-ideas.md` before handling an operator message that is not an answer, and `references/pending-decisions-format.md` before acting on `pending-watch.sh` output you do not recognise.
 4. If Config in `state.md` still has a `TBD` value, do the steps of `references/start.md` that settle it (7 for `Secrets check`, 15 to 20). This finishes Start; it does not run it again. Open no session while a worker model or the parallel cap is `TBD`.
 5. Continue with "On each wake-up or message" in `references/monitoring-loop.md`. If Config says "loop: paused" and no new answer unblocks an item, schedule no wake-up and end the turn.
@@ -110,16 +110,16 @@ If the role's skill is not installed (recorded in `state.md` Decisions), leave o
 
 ## Monitoring and reports
 
-- A session's SendMessage is the primary signal; for an envoy, the exit of its `envoy-session.sh wait`. `ScheduleWakeup` is only the fallback. Cadences, the verification table and the stop rules are in `references/monitoring-loop.md`.
+- A worker writes its report to `<dir>/reports/<session>.txt` and ends its turn; `worker-watch.sh watch <dir>`, always running in the background while a session runs, exits and wakes you. For an envoy it is the exit of its `envoy-session.sh wait`. A SendMessage from a worker (an older brief) counts too. `ScheduleWakeup` is only the fallback. Cadences, the verification table and the stop rules are in `references/monitoring-loop.md`.
 - When a report arrives:
-  1. Save the report text to `<dir>/reports/<session>.txt` with the Write tool, then run `supervisor-check.sh accept <dir> <item> <sha> ... --report <that file>` as "Verify before accepting" in `references/monitoring-loop.md` says. It prints the lines the report cites: compare them with the report's claims. An item is done only after `supervisor-check.sh confirm <dir> <item>`, which you run once the checks pass and the cited lines match. On FAIL the report goes back once with the exact discrepancy. Read-only checks are in scope; changing code is not.
+  1. Run `supervisor-check.sh accept <dir> <item> <sha> ... --report <dir>/reports/<session>.txt` as "Verify before accepting" in `references/monitoring-loop.md` says. It prints the lines the report cites: compare them with the report's claims. An item is done only after `supervisor-check.sh confirm <dir> <item>`, which you run once the checks pass and the cited lines match. On FAIL the report goes back once with the exact discrepancy. Read-only checks are in scope; changing code is not.
   2. Answer questions with a decision. Decide technical questions yourself, and add each decision to `state.md` Decisions.
   3. Send scope that lands in the same files to the running session. Give separate scope a new session.
   4. Log deferred work in `follow-ups.md`.
   5. Once the report passes, stop the session, update `sessions.md` and the item in `state.md` Items, and start the next step.
 - A worker that is idle without having reported, a pane that is gone, and an item that has failed two review-and-fix rounds each have a rule in `references/monitoring-loop.md`. Follow it; do not improvise.
-- **Footer.** While `pending-watch.sh line <dir>` prints anything (open `D<n>` decisions and `A<n>` operator actions), end every turn with that line, unchanged. If it ends with `(watcher off)`, first start `pending-watch.sh watch <dir>` with `run_in_background`.
-- **Reporting.** After each milestone or phase merge, first run the permission step in `references/permission-suggestions.md`. After each merge, and at each decision point, tell the operator three things, in a few lines: the result first, then what is running, then what waits on them.
+- **Footer.** While `pending-watch.sh line <dir>` prints anything (open `D<n>` decisions and `A<n>` operator actions), end every turn with that line, unchanged. If it ends with `(watcher off)`, first start `pending-watch.sh watch <dir>` in the background.
+- **Reporting.** After each merge, and at each decision point, tell the operator three things, in a few lines: the result first, then what is running, then what waits on them.
 
 ## Operator gate
 
@@ -166,6 +166,6 @@ running; Finish is the one numbered cleanup list, from stopping the loop to the 
 - `references/pending-decisions-format.md`: read before the first `pending-watch.sh add`, or on output you do not recognise.
 - `scripts/supervisor-check.sh`: `preflight`, `setup`, `resume`, `accept`, `confirm`, `accepted`; run it with no arguments for its usage.
 - `scripts/envoy-session.sh`: `kinds`, `start`, `send`, `wait`, `stop` for envoy sessions; run it with no arguments for its usage.
-- `scripts/heavy-run.sh`: the machine-wide lock that makes heavy commands take turns; workers and `accept` run the full test suite through it. Run it with no arguments for its usage.
+- `scripts/worker-watch.sh`: the no-model watcher of the worker sessions; `scripts/heavy-run.sh`: the machine-wide lock for heavy commands; `scripts/overnight.sh`: keeps the Mac awake, only when the operator asks. Run each with no arguments for its usage.
 - Changing this skill after a mistake: follow `docs/roadmap-supervisor-lessons.md` in the head-chief repository first.
 - `scripts/pending-watch.sh`: the no-model watcher, the only writer of the ledger and of `operator-actions.md`; run it with `--help`. `scripts/secret-scan.sh`: the secret check behind `accept`, `add` and `action-add`.

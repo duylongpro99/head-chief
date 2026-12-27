@@ -107,9 +107,13 @@ Every question it asks you also lands in a ledger file in one shared folder, `~/
 
 You can also raise an idea, a change or a request for advice in the supervisor's chat while it runs. It saves your message, tells you which items it touches, and adds a `D<n>` for it (an idea outside the supervised work goes to `follow-ups.md` instead, unless you ask to supervise it). Sessions already running carry on with their brief; only items not yet started wait. For an idea that needs discussion it opens a `<topic>-advise` session, and you talk to that session in its own pane; its advice comes back to the supervisor, which tells you the answer to type. Nothing changes until you answer the `D<n>`. A plain question about progress is answered directly. The steps are in [`operator-ideas.md`](skills/roadmap-supervisor/references/operator-ideas.md).
 
-Worker sessions share your machine, so full test suites and other heavy commands take turns: every session runs them through [`heavy-run.sh`](skills/roadmap-supervisor/scripts/heavy-run.sh), one lock for all supervisors on the machine, and a second run waits for the first. The parallel cap the supervisor proposes at Start is computed from the machine's memory (one session per 8 GB, between 1 and 3), and it opens no new session on a wake-up where the load is high. The lock only makes runs wait for each other; a project should still limit the workers of its own local test run (for example pnpm's `--workspace-concurrency` or a vitest worker cap).
+Worker sessions share your machine, so full test suites and other heavy commands take turns: every session runs them through [`heavy-run.sh`](skills/roadmap-supervisor/scripts/heavy-run.sh), one lock for all supervisors on the machine, and the others wait in a queue, first come first served. A run that takes longer than 60 minutes is stopped (`--max-run` changes the limit). The parallel cap the supervisor proposes at Start is computed from the machine's memory (one session per 8 GB, between 1 and 3), and it opens no new session on a wake-up where the load is high. The lock only makes runs wait for each other; a project should still limit the workers of its own local test run (for example pnpm's `--workspace-concurrency` or a vitest worker cap).
 
-A worker tier can also run on another agent CLI. At Start the supervisor lists the envoy kinds it found (preflight's `Envoy kinds:` line); when you answer a tier as `<kind>:<model>`, for example `cheaper=codex:gpt-5.2`, its sessions open as envoy panes through `envoy-peer`'s scripts. Only the `default` and `cheaper` tiers may be envoys, and every review session stays a Claude session (on the strongest tier when it reviews an envoy's work). An envoy writes its report to a file instead of messaging the supervisor, runs without a sandbox or permission prompts, and has no test-run guard hook, so install `envoy-peer` and sign the CLI in inside a Herdr pane beforehand; a sign-in screen becomes an operator action for you. The procedure is in [`envoy-workers.md`](skills/roadmap-supervisor/references/envoy-workers.md).
+While workers run, the supervisor sleeps. [`worker-watch.sh`](skills/roadmap-supervisor/scripts/worker-watch.sh) looks at every worker every 15 seconds without calling a model, and wakes the supervisor only when one has written its report, stopped without one, was cut by a sleep of the machine or a usage limit, waits at a prompt, or is gone. Workers write their reports to files in the supervisor's folder, so renaming the supervisor's session does not lose them.
+
+A Mac that is left alone goes to sleep, and the run stops until it wakes. To keep it going overnight, tell the supervisor in its chat, with a time: "run overnight until 07:00". It keeps the machine awake until then and first asks you the decisions the night will need. Plug the machine in and leave the lid open: with the lid closed on battery it sleeps anyway. Without such an order the supervisor never keeps the machine awake.
+
+A worker tier can also run on another agent CLI. At Start the supervisor lists the envoy kinds it found (preflight's `Envoy kinds:` line); when you answer a tier as `<kind>:<model>`, for example `cheaper=codex:gpt-5.2`, its sessions open as envoy panes through `envoy-peer`'s scripts. Only the `default` and `cheaper` tiers may be envoys, and every review session stays a Claude session (on the strongest tier when it reviews an envoy's work). An envoy runs without a sandbox or permission prompts, and has no test-run guard hook, so install `envoy-peer` and sign the CLI in inside a Herdr pane beforehand; a sign-in screen becomes an operator action for you. The procedure is in [`envoy-workers.md`](skills/roadmap-supervisor/references/envoy-workers.md).
 
 API keys and passwords come only from `ak secrets`: the supervisor and its workers write a reference to a stored secret in a Bash command, and the project's `secrets-inject` hook puts the value in without the model seeing it. At Start the supervisor lists the refs the work needs (named `<PROJECT>_<KEY>`), offers once to import an existing `.env` into the vault, and writes `grant-secrets.sh` into its folder. You run that script yourself, in your own terminal, because ak refuses a grant that an agent runs. It grants each ref to the pinned `claude` binary for the length of the roadmap, in every worktree of the repository. `supervisor-check.sh preflight <project> --secrets '<REF>...'` then has to pass before the first session opens. Unless you set `AGENTKIT_SECRETS_INJECT_AUTO_ALLOW=1` in the shell environment Herdr sessions start from, each command that uses a secret waits for your approval in its pane. When Claude Code updates, the old grants stop working: run `ak secrets trust claude --refresh`, then the script again. The details are in "Secrets" in [`operator-gate.md`](skills/roadmap-supervisor/references/operator-gate.md).
 
@@ -195,7 +199,13 @@ bash ~/personal/head-chief/skills/roadmap-supervisor/scripts/supervisor-check.sh
 
 It must end with `RESULT: PREFLIGHT PASS`. A line under `Role skills:` that does not start with `ok` names a skill to install. A `Secrets` warning matters only when the workers will need API keys or passwords (see "Supervise a roadmap" above).
 
-**5. Start supervising.** Open a new Claude Code session in the project inside Herdr; a session that was already open does not see the new skills. Then run `/roadmap-supervisor`, or ask it in plain words, for example "supervise the roadmap in docs/roadmap.md" or "supervise the plan plans/<plan-dir>". The supervisor starts its own `/loop`. If it cannot, it gives you the exact `/loop <prompt>` line to type.
+**5. Start supervising.** Open a new Claude Code session for the supervisor from a shell inside Herdr, in the project:
+
+```bash
+~/personal/head-chief/skills/managed-session/scripts/create-session.sh --p-name myapp-supervisor --s-name myapp-supervisor --compact-window 200000
+```
+
+The supervisor runs for days and reads its whole context again each time it wakes, so it gets a smaller auto-compact window than the 400,000 tokens other sessions use; its state is in files and survives a compaction. A session that was already open does not see the new skills. In the new session, run `/roadmap-supervisor`, or ask it in plain words, for example "supervise the roadmap in docs/roadmap.md" or "supervise the plan plans/<plan-dir>". The supervisor starts its own `/loop`. If it cannot, it gives you the exact `/loop <prompt>` line to type.
 
 **Later.**
 
@@ -203,6 +213,8 @@ It must end with `RESULT: PREFLIGHT PASS`. A line under `Role skills:` that does
 | --- | --- |
 | Get a newer version of the skill | `git -C ~/personal/head-chief pull`. Every linked project uses the new code at once; do it when no supervisor is mid-run. |
 | Apply a setting a pull added (such as a new hook) | `~/personal/head-chief/install.sh --sync-settings` |
+| Add items to a finished supervision | Ask the supervisor in a new session: "reopen the supervision in plans/<folder> and add …". What was accepted stays accepted. |
+| Read what supervisors reported about the skill | `~/personal/head-chief/skills/roadmap-supervisor/scripts/collect-feedback.sh --scan ~/personal` |
 | Remove it from the project | `~/personal/head-chief/install.sh --uninstall --project --skill roadmap-supervisor`. This removes the link, the grant, the hook and the registry line. It keeps `managed-session` and never deletes `~/supervisor`. |
 
 ### Install, update and uninstall across repos
@@ -304,9 +316,10 @@ skills/
   roadmap-supervisor/
     SKILL.md               # Supervisor flow: shape, start, briefs, monitoring, operator gate, cleanup
     references/            # start, brief-template, role-skill-map, monitoring-loop, operator-gate, pending-decisions-format, permission-suggestions, envoy-workers
-    scripts/               # pending-watch.sh (no-model ledger watcher and writer), supervisor-check.sh
-                           # (setup, resume, accept/confirm gate), envoy-session.sh (envoy workers),
-                           # resume-rules.txt, and their tests
+    scripts/               # pending-watch.sh (no-model ledger watcher and writer), worker-watch.sh
+                           # (no-model watcher of the workers), supervisor-check.sh (setup, resume,
+                           # accept/confirm gate), heavy-run.sh (one heavy command at a time),
+                           # overnight.sh, collect-feedback.sh, envoy-session.sh (envoy workers), resume-rules.txt, and their tests
   ak-proposal-review/      # Standalone: local HTML proposal review
   ui-paper-pencil-design/  # Standalone: paper-and-pencil page style
   mac-app-leftovers/       # Standalone: find and clean leftovers of uninstalled macOS apps (also a uv script)
@@ -328,7 +341,15 @@ python3 scripts/quick_validate.py        # structural validation (ownership, res
 
 ```bash
 bash skills/roadmap-supervisor/scripts/tests/test-pending-watch.sh   # ledger watcher, stubbed herdr and terminal-notifier
-bash skills/roadmap-supervisor/scripts/tests/test-supervisor-check.sh # resume and the accept/confirm gate, on a temp git repo
+bash skills/roadmap-supervisor/scripts/tests/test-pending-close-items.sh # cancel and supersede in the ledger
+bash skills/roadmap-supervisor/scripts/tests/test-worker-watch.sh    # worker events, stubbed herdr, process list and transcripts
+bash skills/roadmap-supervisor/scripts/tests/test-collect-feedback.sh # feedback files of every project
+bash skills/roadmap-supervisor/scripts/tests/test-heavy-run.sh       # the heavy-run lock, its queue and limits
+bash skills/roadmap-supervisor/scripts/tests/test-overnight.sh       # overnight mode, stubbed caffeinate
+bash skills/roadmap-supervisor/scripts/tests/test-supervisor-check.sh # the accept/confirm gate, on a temp git repo
+bash skills/roadmap-supervisor/scripts/tests/test-supervisor-accept.sh # whose work is it, test counts, reused test runs
+bash skills/roadmap-supervisor/scripts/tests/test-supervisor-preflight.sh # preflight, envoy rows and secrets commands
+bash skills/roadmap-supervisor/scripts/tests/test-supervisor-resume.sh # what resume says after a wake-up
 bash skills/roadmap-supervisor/scripts/tests/test-skill-limits.sh    # SKILL.md size, resume rules, lessons register
 bash skills/roadmap-supervisor/scripts/tests/test-envoy-session.sh   # envoy worker sessions, stubbed envoy-peer and herdr
 bash tests/test-install.sh                                           # install.sh links and ~/supervisor grants, in a temp HOME
