@@ -111,8 +111,8 @@ total=$((total + 1)); new_repo dirty; merge_branch m2 src/f.py 'x'
 echo changed >> "$R/src/limits.py"; echo new > "$R/leftover.log"; echo s > "$D/state.md"
 run "$CHECK" accept "$D" M2 "$SHA" --merge --scope src --no-tests; rc1=$RC; out1="$OUT"
 run_ok "$CHECK" accept "$D" M2 "$SHA" --merge --scope src --no-tests --allow-dirty src/limits.py --allow-dirty '*.log'
-if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -q "not clean: .*src/limits.py" && printf '%s' "$out1" | grep -q "leftover.log" \
-  && ! printf '%s' "$out1" | grep -q "operator-notes\|x-supervisor\|plans" && [ "$RC" -eq 0 ]; then ok "a dirty main checkout fails; the baseline, the supervisor folder and --allow-dirty paths do not"
+if [ "$rc1" -eq 1 ] && printf '%s' "$out1" | grep -q "not clean: .*src/limits.py" && printf '%s' "$out1" | grep -q "WARN  untracked.*leftover.log" \
+  && ! printf '%s' "$out1" | sed 's/ (if it will stay.*//' | grep -q "operator-notes\|x-supervisor\|plans" && [ "$RC" -eq 0 ]; then ok "a dirty main checkout fails; the baseline, the supervisor folder and --allow-dirty paths do not"
 else fail "a dirty main checkout fails; the baseline, the supervisor folder and --allow-dirty paths do not" "$out1$OUT"; fi
 
 total=$((total + 1)); new_repo tests; merge_branch m2 test.sh 'echo "4/5 passed"; exit 1'

@@ -31,6 +31,14 @@ Work
 3. <Explicitly out of scope: phases or items not to start.>
 
 Checks
+- <Which tests this session runs, from Config "Full suite"; keep one of these:
+  `ci`, or any session that merges into main: "Run the full suite before you report."
+  `local`, cook: "Run the tests of what you changed, widened to its callers when you changed a
+  shared file, with lint and typecheck. Do not run the full suite: the review runs it once. Say
+  in your report which tests you ran and what you did not run."
+  `local`, review: "Merge the latest main into the branch, put the done mark on the branch,
+  commit, then run the full suite once, in the worktree, with nothing uncommitted, and merge
+  `--no-ff`. Change anything after that run and you run it again.">
 - Full suite: `<heavy-run.sh path from Config> -c '<test command with its env prefix>'`.
   <Runtime versions.> Run the full suite and every other heavy command (<list from Config,
   "Heavy commands">) only this way, started with `run_in_background`: it waits while another session's heavy
@@ -57,7 +65,7 @@ Checks
 - A flaky test: rerun it alone and report it; do not edit the test to pass.
 
 Rules
-- Write scope: <paths>. Do not touch: <paths, live data, user config, external accounts>.
+- Write scope: <paths or globs from the top of the repository, separated by commas>. Do not touch: <paths, live data, user config, external accounts>.
 - Conventional commits ending with: <the attribution line your own session was given>. No plan, phase, milestone or gate IDs in
   code, comments, test names, commits or branch names. `git add` explicit paths only.
 - <Merge rules for review: fix small findings on the branch; `git merge --no-ff`
@@ -92,8 +100,8 @@ Rules
 When done, write a report to <supervisor-dir>/reports/<session-name>.txt with the Write tool,
 replacing the whole file, then end your turn. Send no message: a watcher reads the file. End
 your turn only when nothing is left running, or say in one line what you wait for. At most about 25 lines: <what
-to include: branches and heads, the merge or commit SHA behind every claim, tests and
-counts, findings and fixes, the report path, what still needs the operator>. Put the
+to include: branches and heads, the merge or commit SHA behind every claim, code cited as
+`path:line` on main or `path:line@<sha>` for a line a later commit moved, tests and counts, findings and fixes, the report path, what still needs the operator>. Put the
 detail in the plans report whose path you give. End the file with
 Summary: one or two sentences
 Concerns/Blockers: optional

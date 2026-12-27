@@ -337,6 +337,7 @@ bash skills/roadmap-supervisor/scripts/tests/test-worker-watch.sh    # worker ev
 bash skills/roadmap-supervisor/scripts/tests/test-heavy-run.sh       # the heavy-run lock, its queue and limits
 bash skills/roadmap-supervisor/scripts/tests/test-overnight.sh       # overnight mode, stubbed caffeinate
 bash skills/roadmap-supervisor/scripts/tests/test-supervisor-check.sh # the accept/confirm gate, on a temp git repo
+bash skills/roadmap-supervisor/scripts/tests/test-supervisor-accept.sh # whose work is it, test counts, reused test runs
 bash skills/roadmap-supervisor/scripts/tests/test-supervisor-preflight.sh # preflight, envoy rows and secrets commands
 bash skills/roadmap-supervisor/scripts/tests/test-supervisor-resume.sh # what resume says after a wake-up
 bash skills/roadmap-supervisor/scripts/tests/test-skill-limits.sh    # SKILL.md size, resume rules, lessons register

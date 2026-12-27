@@ -6,9 +6,11 @@
 #   supervisor-check.sh grant-script <dir> --ttl <ttl> <REF>...
 #   supervisor-check.sh secrets-marker <worktree path>
 #   supervisor-check.sh resume <dir> [--full]
+#   supervisor-check.sh baseline <dir> --add '<path>' --reason '<why>'
+#   supervisor-check.sh adopt  <dir> <sha> --by supervisor|operator --reason '<why>' [--secret-ok <file>:<line>]...
 #   supervisor-check.sh accept <dir> <item> <sha> [--merge] [--also <sha>]... [--running <sha>]...
-#                              [--scope <path-or-glob>]... [--allow-dirty <path-or-glob>]...
-#                              [--report <file>] [--no-tests] [--secret-ok <file>:<line>]...
+#                              [--brief <file>] [--scope <path-or-glob>]... [--allow-dirty <path-or-glob>]...
+#                              [--report <file>] [--no-tests] [--fresh-tests] [--secret-ok <file>:<line>]...
 #   supervisor-check.sh confirm <dir> <item>
 #   supervisor-check.sh accepted <dir>
 #
@@ -82,18 +84,34 @@
 #   warnings are the same as at the last resume, it prints at most 6 lines that start with
 #   "NO CHANGE" instead. --full always prints everything: use it after a compaction or a restart.
 #   It changes nothing but its own notes in <dir>/.check/ (boot-time, last-resume, fingerprint).
+# baseline: adds what git status shows now for <path> to the baseline, with the time and reason in
+#   <dir>/.check/baseline-log: for a file that is not this supervision's and will stay.
+# adopt: accounts for a commit on main that no worker made, so accept stops asking about it.
+#   --by supervisor takes only a commit that changes nothing but the supervisor folder, docs/,
+#   plans/ or a Markdown file at the top (never CLAUDE.md or AGENTS.md). --by operator needs an
+#   answered D<n>, or the operator's own words in quotes, in the reason. The added lines are
+#   scanned for secrets as in accept. Logged in <dir>/.check/adopted.tsv.
 # accept, then confirm: the only way an item becomes done. <sha> is the commit the report cites. Checks:
 #   - <sha> is on the main branch; with --merge it is also a --no-ff merge (two parents);
 #   - every first-parent commit on main after the verified head is <sha>, an --also commit of
-#     the same session, or a --running commit of a session that has not reported yet;
-#   - every file changed by <sha> and the --also commits is inside a --scope and outside <dir>;
-#   - the main checkout has no modified or untracked path beyond the baseline, <dir> and the
-#     --allow-dirty paths (report paths, the write scope of a session still running on main);
-#   - the test command from setup exits 0 (skipped with --no-tests, or when none was set).
+#     the same session, an adopted commit, or a --running commit of a session that has not reported yet;
+#   - every file changed by <sha> and the --also commits is inside the scope and outside <dir>.
+#     The scope is every --scope, and with --brief (a file in <dir>) the paths its "Write scope:"
+#     names, up to "Do not touch"; words that are not paths are left out;
+#   - the main checkout has no modified path beyond the baseline, <dir> and the --allow-dirty
+#     paths (report paths, the write scope of a session still running on main). An untracked
+#     path is a FAIL only where this session committed; elsewhere it is a WARN;
+#   - the test command from setup exits 0 (skipped with --no-tests, or when none was set). When
+#     the last run of the same command through heavy-run.sh on exactly main's content passed in
+#     the last 24 hours, that result counts ("tests reused") unless --fresh-tests is given.
+#     It prints `TESTS: <passed>/<total> (baseline <n>)` from the output of jest, vitest, pytest,
+#     cargo or `go test -v`, with a WARN when fewer pass than at the last confirmed item, or
+#     "count not recognised"; skipped tests are in neither number.
 #     It runs through heavy-run.sh, so it waits while a session's heavy run holds the lock,
 #     for at most 5 minutes; then it fails with "heavy-run lock not free": run accept again;
 #   - every `path:line` cited in --report exists on main. Those lines are printed as
-#     EVIDENCE for you to compare with the report's claim;
+#     EVIDENCE for you to compare with the report's claim. `path:line@<sha>` is read at that
+#     commit instead, when it belongs to this session (a line a later commit moved);
 #   - secret-scan.sh finds no likely secret in --report or in the lines this session's
 #     commits added. A hit names the file, line and kind, never the value; --secret-ok skips
 #     one hit you have judged a false positive.
@@ -104,7 +122,7 @@
 #   (to main, or to the commit before the earliest --running commit; the commits of this
 #   session are remembered so a later accept does not ask about them again). It refuses when accept
 #   did not pass for the item, or when main moved since then (run accept again).
-# accepted: prints <dir>/accepted.tsv (item, commit, time, tests|no-tests).
+# accepted: prints <dir>/accepted.tsv (item, commit, time, tests|reused|no-tests).
 set -uo pipefail
 
 die() { echo "supervisor-check: $*" >&2; exit 2; }
@@ -134,6 +152,8 @@ SWAP_LOW_MEMFREE_PCT=25
 LOCK_LONG_SECONDS=3600
 # How long accept waits for the heavy-run lock before it fails: it must fit in one tool call.
 LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
+# A passed test run older than this is not used again, even on the same content.
+REUSE_SECONDS=86400
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
@@ -161,7 +181,7 @@ load_conf() {
 matches() {
   local f="$1" p; shift
   for p in "$@"; do
-    p="${p%/}"
+    p="${p%/}"; case "$p" in ?*/\*\*) p="${p%/\*\*}" ;; ?*/\*) p="${p%/\*}" ;; esac
     [ -n "$p" ] || continue
     # shellcheck disable=SC2053
     if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]] || [[ "$f" == $p ]]; then return 0; fi
@@ -899,14 +919,150 @@ resume_body() {
   fi
 }
 
+full() { git -C "$REPO" rev-parse --verify -q "$1^{commit}" 2>/dev/null; }
+is_merge() { [ "$(git -C "$REPO" rev-list --parents -n 1 "$1" | wc -w | tr -d ' ')" -ge 3 ]; }
+# files_of <commit>, added_by <commit>: what it changed, for a merge against its first parent.
+files_of() {
+  if is_merge "$1"; then git -C "$REPO" -c core.quotepath=off diff --no-renames --name-only "$1^1" "$1"
+  else git -C "$REPO" -c core.quotepath=off show --no-renames --name-only --format= "$1"; fi
+}
+added_by() {
+  if is_merge "$1"; then git -C "$REPO" diff --no-renames -U0 "$1^1" "$1"
+  else git -C "$REPO" show --no-renames -U0 --format= "$1"; fi
+}
+
+# judge_hits <hits> [<file>:<line>]...: prints a skip line for each hit named or already judged
+# fake by the scan, calls bad for the others, and returns 1 when there was one.
+judge_hits() {
+  local hits="$1" hit where bad=0; shift
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    case "$hit" in "skip "*) echo "skip  ${hit#skip }"; continue ;; esac
+    where="${hit%: *}"
+    if [ "$#" -gt 0 ] && printf '%s\n' "$@" | grep -qxF -- "$where"; then
+      echo "skip  possible secret at $where (--secret-ok)"; continue
+    fi
+    bad=1
+    bad "possible secret ($( printf '%s' "$hit" | sed 's/.*: //')) at $where; the value is not shown. Do not print it. If it may be real, it goes to the operator (rotate it, and whether to remove it from history). Only a clear false positive: run it again with --secret-ok $where"
+  done < <(printf '%s\n' "$hits" | sort -u)
+  return "$bad"
+}
+
+# test_counts: test output on stdin -> "<passed> <total>", summed over every summary line of
+# jest, vitest, pytest, cargo and `go test -v`; nothing when there is none.
+test_counts() {
+  LC_ALL=C sed -e $'s/\x1b\\[[0-9;]*[A-Za-z]//g' -e 's/\r$//' | LC_ALL=C awk '
+    # n(word): the number before "<word>" in this line, 0 without one.
+    function n(word,   s) { if (!match($0, "[0-9]+ " word)) return 0; s = substr($0, RSTART, RLENGTH); return s + 0 }
+    /(^|[ \t])Tests:?[ \t]+[0-9]+ (passed|failed|skipped|todo)/ || /^=*[ ]*[0-9]+ (passed|failed|error).* in [0-9.]+s/ {
+      p += n("passed"); f += n("failed") + ($0 ~ /Tests/ ? 0 : n("error")); seen = 1; next }
+    /test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed/ { p += n("passed"); f += n("failed"); seen = 1; next }
+    /^--- PASS: / { p++; seen = 1 }
+    /^--- FAIL: / { f++; seen = 1 }
+    END { if (seen) print p + 0, p + f }'
+}
+
+# reusable_run: the start time of a passed run that says the same as running the tests on main now.
+reusable_run() {
+  local hash tree
+  hash="$(printf '%s' "$TESTCMD" | { shasum -a 256 2>/dev/null || sha256sum; } | awk '{ print $1 }')"
+  tree="$(git -C "$REPO" rev-parse "$MAIN^{tree}")"
+  # The last matching run decides: a later failure on the same content cancels an earlier pass.
+  awk -F'\t' -v h="$hash" -v t="$tree" -v min="$(( $(date +%s) - REUSE_SECONDS ))" \
+    '$5 == t && $6 == h { at = ($3 == 0 && $1 >= min) ? $1 : "" } END { if (at == "") exit 1; print at }' \
+    "$(dirname "${HEAVY_RUN_LOCK:-$HOME/.local/state/roadmap-supervisor/heavy-run.lock}")/runs.tsv" 2>/dev/null
+}
+
+# brief_scope <file>: one path or glob per line from its "Write scope:".
+brief_scope() {
+  awk '
+    !on && match($0, /Write scope:/) { on = 1; $0 = substr($0, RSTART + RLENGTH); first = 1 }
+    on { if (!first && ($0 ~ /^[ \t]*[-*] / || $0 ~ /^[ \t]*$/)) exit
+         first = 0; stop = match($0, /Do not touch/); print stop ? substr($0, 1, RSTART - 1) : $0; if (stop) exit }' "$1" \
+    | tr ' \t,;()`"' '\n' | sed -e "s#^$REPO/##" -e 's/[.:]*$//' -e 's#^\./##' \
+    | grep -E '/|\*|\.[A-Za-z0-9]+$' | grep -vE '^/|^[*./]+$|\.\.|<|>' | sort -u
+}
+
+cmd_baseline() {
+  local path="" reason="" line found=0 p
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --add) path="${2:-}"; shift 2 || die "baseline: --add needs a value" ;;
+      --reason) reason="${2:-}"; shift 2 || die "baseline: --reason needs a value" ;;
+      *) die "baseline: unknown argument $1" ;;
+    esac
+  done
+  [ -n "$path" ] && [ -n "$reason" ] || die "usage: baseline <dir> --add '<path>' --reason '<why>'"
+  case "$reason" in *$'\n'*) die "baseline: the reason must be one line" ;; esac
+  load_conf
+  while IFS= read -r line; do
+    p="${line:3}"; p="${p##* -> }"; p="${p%\"}"; p="${p#\"}"
+    matches "${p%/}" "$path" || continue
+    found=1
+    grep -qxF -- "$line" "$CHECK/status-baseline" 2>/dev/null || printf '%s\n' "$line" >> "$CHECK/status-baseline"
+    printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M')" "$line" "$reason" >> "$CHECK/baseline-log"
+    echo "baseline: $line"
+  done < <(git -C "$REPO" status --porcelain)
+  [ "$found" -eq 1 ] || die "baseline: git status shows no modified or untracked path that matches $path"
+}
+
+cmd_adopt() {
+  [ "$#" -ge 1 ] || die "usage: adopt <dir> <sha> --by supervisor|operator --reason '<why>'"
+  local sha="$1" by="" reason="" secret_ok=() fsha head verified f c d fails=0; shift
+  while [ "$#" -gt 0 ]; do
+    [ "$#" -ge 2 ] || die "adopt: $1 needs a value"
+    case "$1" in
+      --by) by="$2" ;;
+      --reason) reason="$2" ;;
+      --secret-ok) secret_ok+=("$2") ;;
+      *) die "adopt: unknown argument $1" ;;
+    esac
+    shift 2
+  done
+  case "$by" in supervisor|operator) ;; *) die "adopt: --by supervisor or --by operator" ;; esac
+  case "$reason" in ""|*$'\n'*|*$'\t'*) die "adopt: --reason needs one line" ;; esac
+  load_conf
+  bad() { fails=1; echo "FAIL  $1"; }
+  fsha="$(full "$sha")" || die "adopt: commit $sha does not exist in $REPO"
+  head="$(git -C "$REPO" rev-parse "$MAIN")"; verified="$(cat "$CHECK/verified-head")"
+  git -C "$REPO" rev-list --first-parent "$verified..$head" | grep -qx "$fsha" \
+    || die "adopt: $sha is not one of the commits on $MAIN after the verified head"
+  if [ "$by" = supervisor ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      case "$f" in CLAUDE.md|AGENTS.md) ;; docs/*|plans/*) continue ;; */*) ;; *.md) continue ;; esac
+      [ -n "$REL" ] && matches "$f" "$REL" && continue
+      bad "$f is neither in the supervisor folder nor documentation: a worker's commit goes through accept, the operator's needs --by operator"
+    done < <(files_of "$fsha")
+  elif ! printf '%s' "$reason" | grep -qE '"[^"]+"|“[^”]+”'; then
+    d="$(printf '%s' "$reason" | grep -oE '(^|[^A-Za-z0-9])D[0-9]+' | grep -oE 'D[0-9]+' | head -n 1)"
+    if [ -z "$d" ]; then bad "--by operator needs the answered D<n>, or the operator's own words in quotes, in --reason"
+    elif ! cat "$DIR"/pending-decisions*.md "$(head -n 1 "$DIR/ledger.path" 2>/dev/null || echo /dev/null)" 2>/dev/null | grep -qE "^## $d · .*ANSWERED"; then
+      bad "$d is not an answered decision of this supervisor"
+    fi
+  fi
+  judge_hits "$(added_by "$fsha" | "$SCAN" --diff 2>&1)" ${secret_ok[@]+"${secret_ok[@]}"}
+  [ "$fails" -eq 0 ] || { echo "RESULT: NOT ADOPTED. Nothing was recorded."; exit 1; }
+  grep -qx "$fsha" "$CHECK/accounted" 2>/dev/null || echo "$fsha" >> "$CHECK/accounted"
+  printf '%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M')" "$(git -C "$REPO" rev-parse --short "$fsha")" "$by" "$reason" >> "$CHECK/adopted.tsv"
+  # The verified head moves over every commit that is now accounted for.
+  while IFS= read -r c; do
+    grep -qx "$c" "$CHECK/accounted" || break
+    echo "$c" > "$CHECK/verified-head"
+  done < <(git -C "$REPO" rev-list --first-parent --reverse "$verified..$head")
+  echo "supervisor-check: adopted $(git -C "$REPO" log -1 --format='%h %s' "$fsha") (by $by); verified head is $(git -C "$REPO" rev-parse --short "$(cat "$CHECK/verified-head")")"
+}
+
 cmd_accept() {
   [ "$#" -ge 2 ] || die "usage: accept <dir> <item> <sha> [options]"
   local item="$1" sha="$2"; shift 2
-  local merge=0 notests=0 report="" also=() running=() scope=() dirty=() secret_ok=() fails=() f c
+  local merge=0 notests=0 fresh=0 brief="" report="" also=() running=() scope=() dirty=() secret_ok=() fails=() f c
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --merge) merge=1; shift ;;
       --no-tests) notests=1; shift ;;
+      --fresh-tests) fresh=1; shift ;;
+      --brief) brief="${2:-}"; shift 2 ;;
       --also) also+=("${2:-}"); shift 2 ;;
       --running) running+=("${2:-}"); shift 2 ;;
       --scope) scope+=("${2:-}"); shift 2 ;;
@@ -921,7 +1077,11 @@ cmd_accept() {
   [ -z "$report" ] || [ -f "$report" ] || die "accept: no such report file: $report"
   bad() { fails+=("$1"); echo "FAIL  $1"; }
   good() { echo "ok    $1"; }
-  full() { git -C "$REPO" rev-parse --verify -q "$1^{commit}" 2>/dev/null; }
+  if [ -n "$brief" ]; then
+    # Only a brief in the supervisor folder counts: workers cannot write there.
+    case "$(cd "$(dirname "$brief")" 2>/dev/null && pwd -P)/" in "$DIR"/*) ;; *) die "accept: --brief must be a file in $DIR" ;; esac
+    [ -f "$brief" ] || die "accept: no such brief: $brief"
+  fi
 
   echo "supervisor-check: accept $item at $sha"
   local head verified fsha
@@ -961,8 +1121,14 @@ cmd_accept() {
       if grep -qx "$c" "$CHECK/accounted" 2>/dev/null; then continue; fi
       if printf '%s\n' ${others[@]+"${others[@]}"} | grep -qx "$c"; then earliest="$c"; continue; fi
       unknown=1
-      bad "commit $(git -C "$REPO" log -1 --format='%h %s' "$c") is on $MAIN after the verified head and belongs to no named session (pass --also if this session made it, --running if a session that has not reported yet made it; otherwise it goes to the operator)"
+      bad "commit $(git -C "$REPO" log -1 --format='%h %s' "$c") is on $MAIN after the verified head and belongs to no named session"
+      x="$(git -C "$REPO" rev-parse --short "$c")"
+      echo "      this session made it: --also $x; a session that has not reported made it: --running $x;"
+      echo "      you or the operator made it: $(q "$SELF") adopt $(q "$DIR") $x --by supervisor|operator --reason '<why>'; nobody knows: ask the operator"
     done < <(git -C "$REPO" rev-list --first-parent "$verified..$head")
+    if [ "$unknown" -eq 1 ]; then
+      echo "      sessions running now: $(grep -E '\|[[:space:]]*(\*\*)?running' "$DIR/sessions.md" 2>/dev/null | awk -F'|' '{ gsub(/^[ \t]+|[ \t]+$/, "", $2); printf "%s%s", s, $2; s = ", " } END { if (!NR) printf "none" }')"
+    fi
     [ "$unknown" -eq 1 ] || good "every commit on $MAIN after the verified head is accounted for"
   else
     bad "the verified head ${verified:-<none>} is not an ancestor of $MAIN (history was rewritten, or setup never ran); tell the operator"
@@ -971,13 +1137,17 @@ cmd_accept() {
   # 3. Write scope of this session's commits.
   local changed="" outside=0
   for c in ${mine[@]+"${mine[@]}"}; do
-    if [ "$(git -C "$REPO" rev-list --parents -n 1 "$c" | wc -w | tr -d ' ')" -ge 3 ]; then
-      changed+="$(git -C "$REPO" diff --no-renames --name-only "$c^1" "$c")"$'\n'
-    else
-      changed+="$(git -C "$REPO" show --no-renames --name-only --format= "$c")"$'\n'
-    fi
+    changed+="$(files_of "$c")"$'\n'
   done
   changed="$(printf '%s' "$changed" | sed '/^$/d' | sort -u)"
+  if [ -n "$brief" ]; then
+    local named; named="$(brief_scope "$brief")"
+    if [ -n "$named" ]; then
+      echo "scope: from the brief: $(printf '%s' "$named" | tr '\n' ' ')"
+      [ "${#scope[@]}" -eq 0 ] || echo "WARN  --scope ${scope[*]} goes beyond the brief: that needs a decision recorded in state.md"
+      while IFS= read -r x; do scope+=("$x"); done <<< "$named"
+    else echo "scope: the brief's \"Write scope:\" names no path"; fi
+  fi
   if [ "${#scope[@]}" -eq 0 ]; then
     bad "no --scope given: pass the write scope from the session's brief"
   else
@@ -991,6 +1161,12 @@ cmd_accept() {
 
   # 4. Main checkout clean, compared with the baseline.
   local dirtybad=0 path
+  # touches <path>: this session committed the path, or a file in the same folder (not the top).
+  touches() {
+    local dir="$1"
+    case "$dir" in */) ;; */*) dir="${dir%/*}/" ;; esac
+    printf '%s\n' "$changed" | awk -v d="$dir" '$0 == d || (d ~ /\/$/ && index($0, d) == 1) { f = 1 } END { exit !f }'
+  }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     grep -qxF -- "$line" "$CHECK/status-baseline" 2>/dev/null && continue
@@ -999,57 +1175,78 @@ cmd_accept() {
     # An untracked folder is listed once ("?? plans/"): accept it when the supervisor folder is inside.
     if [ -n "$REL" ] && [[ "$REL/" == "$path"* ]] && [[ "$path" == */ ]]; then continue; fi
     if [ "${#dirty[@]}" -gt 0 ] && matches "${path%/}" "${dirty[@]}"; then continue; fi
+    # Someone else's stray file says nothing about this session; one where it committed may be
+    # a file it forgot to add.
+    if [ "${line:0:2}" = '??' ] && ! touches "$path"; then
+      echo "WARN  untracked in the main checkout, not where this session committed: $path (if it will stay: $(q "$SELF") baseline $(q "$DIR") --add $(q "$path") --reason '<why>')"; continue
+    fi
     dirtybad=1; bad "main checkout is not clean: $line"
   done < <(git -C "$REPO" status --porcelain)
   [ "$dirtybad" -eq 1 ] || good "main checkout is clean (beyond the baseline)"
 
   # 5. Tests.
-  local tests="no-tests" out rc
+  local tests="no-tests" out rc reuse counts="" base
   if [ "$notests" -eq 1 ]; then echo "skip  tests (--no-tests)"
   elif [ -z "$TESTCMD" ]; then echo "skip  tests (no test command; run setup with --test)"
   elif [ "$(git -C "$REPO" rev-parse --abbrev-ref HEAD)" != "$MAIN" ]; then
     bad "the checkout at $REPO is not on $MAIN, so the tests would not run on main"
+  elif [ "$fresh" -eq 0 ] && reuse="$(reusable_run)"; then
+    good "tests reused from $(at "$reuse"): the same command passed on exactly this content (--fresh-tests runs them again)"; tests="reused"
   else
     # One heavy command at a time on the machine: wait for a session's run instead of overlapping it.
     out="$("$HR" --holder 2>/dev/null)"
     [ -z "$out" ] || echo "wait  tests: another heavy run holds the lock, $out"
     out="$(cd "$REPO" && "$HR" --timeout "$LOCK_WAIT_SECONDS" -c "$TESTCMD" 2>&1)"; rc=$?
     printf '%s\n' "$out" | tail -n 15 | sed 's/^/      | /'
-    if [ "$rc" -eq 0 ]; then good "test command exited 0 (compare the count above with the baseline in state.md)"; tests="tests"
+    if [ "$rc" -eq 0 ]; then good "test command exited 0"; tests="tests"
     elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && printf '%s\n' "$out" | grep -q '^heavy-run: '; then
       bad "tests (heavy-run lock not free): the test command did not run; the heavy-run line above says why. Run accept again once it is free"
     else bad "test command exited $rc"; fi
+    counts="$(printf '%s\n' "$out" | test_counts)"; base="$(num "$(cat "$CHECK/tests-baseline" 2>/dev/null)")" || base=""
+    if [ -z "$counts" ]; then echo "TESTS: count not recognised; compare the output above with the baseline in state.md"
+    else
+      echo "TESTS: ${counts% *}/${counts#* } (baseline ${base:-none yet})"
+      [ -z "$base" ] || [ "${counts% *}" -ge "$base" ] || echo "WARN  fewer tests passed than at the last confirmed item ($base): the report must say why"
+    fi
   fi
 
   # 6. Evidence for the lines the report cites.
   if [ -n "$report" ]; then
     local cites cite cf cl shown=0
-    cites="$(grep -oE '[A-Za-z0-9_./@~+-]+\.[A-Za-z0-9]+:[0-9]+' "$report" | sort -u | head -n 30)"
+    cites="$(grep -oE '[A-Za-z0-9_./@~+-]+\.[A-Za-z0-9]+:[0-9]+(@[0-9a-f]{7,40})?' "$report" | sort -u | head -n 30)"
+    # The commits of this session: the named ones, and those a named merge brought in.
+    local own=""
+    for c in ${mine[@]+"${mine[@]}"}; do own+="$c"$'\n'; ! is_merge "$c" || own+="$(git -C "$REPO" rev-list "$c^1..$c")"$'\n'; done
     if [ -n "$cites" ]; then
       echo "EVIDENCE: lines on $MAIN that the report cites. Compare each with the report's claim:"
       while IFS= read -r cite; do
         cf="${cite%:*}"; cl="${cite##*:}"; cf="${cf#./}"
-        local abs=0 try
+        local abs=0 try at_rev="$head" at_name="$MAIN" at_tag=""
+        case "$cl" in *@*)
+          at_name="${cl#*@}"; cl="${cl%%@*}"; at_tag="@$at_name"
+          at_rev="$(full "$at_name")" && printf '%s\n' "$own" | grep -qx "$at_rev" \
+            || { bad "cited commit $at_name is not one of this session's: $cite"; continue; } ;;
+        esac
         case "$cf" in "$REPO"/*) cf="${cf#"$REPO"/}" ;; esac
         case "$cf" in /*) abs=1 ;; esac
         # A worktree path, an absolute path or a URL: drop leading parts until a file on main matches.
         try="${cf#/}"; try="${try#/}"
-        while ! git -C "$REPO" cat-file -e "$head:$try" 2>/dev/null; do
+        while ! git -C "$REPO" cat-file -e "$at_rev:$try" 2>/dev/null; do
           case "$try" in */*) try="${try#*/}" ;; *) try=""; break ;; esac
         done
         if [ -z "$try" ]; then
           # Only a path given relative to the repository is a claim the script can refute.
           case "$abs:$cf" in
-            0:*/*) bad "cited file does not exist on $MAIN: $cite" ;;
-            *) echo "      not checked: $cite (no such path on $MAIN; open it yourself)"; shown=1 ;;
+            0:*/*) bad "cited file does not exist on $at_name: $cite" ;;
+            *) echo "      not checked: $cite (no such path on $at_name; open it yourself)"; shown=1 ;;
           esac
           continue
         fi
-        if [ "$cl" -lt 1 ] || [ "$(git -C "$REPO" show "$head:$try" | awk 'END { print NR }')" -lt "$cl" ]; then
-          bad "cited line does not exist on $MAIN: $cite"; continue
+        if [ "$cl" -lt 1 ] || [ "$(git -C "$REPO" show "$at_rev:$try" | awk 'END { print NR }')" -lt "$cl" ]; then
+          bad "cited line does not exist on $at_name: $cite"; continue
         fi
         shown=1
-        git -C "$REPO" show "$head:$try" | awk -v f="$try" -v n="$cl" 'NR >= n - 1 && NR <= n + 1 { printf "      %s:%d%s %s\n", f, NR, (NR == n ? ">" : " "), $0 }'
+        git -C "$REPO" show "$at_rev:$try" | awk -v f="$try$at_tag" -v n="$cl" 'NR >= n - 1 && NR <= n + 1 { printf "      %s:%d%s %s\n", f, NR, (NR == n ? ">" : " "), $0 }'
       done <<< "$cites"
       [ "$shown" -eq 1 ] || echo "      (no cited line could be shown)"
     else
@@ -1058,26 +1255,10 @@ cmd_accept() {
   fi
 
   # 7. Secrets in the report and in what this session added to main. Never print the value.
-  local hits="" hit where
+  local hits=""
   [ -z "$report" ] || hits="$("$SCAN" "$report" 2>&1)"
-  for c in ${mine[@]+"${mine[@]}"}; do
-    if [ "$(git -C "$REPO" rev-list --parents -n 1 "$c" | wc -w | tr -d ' ')" -ge 3 ]; then
-      hits+=$'\n'"$(git -C "$REPO" diff --no-renames -U0 "$c^1" "$c" | "$SCAN" --diff 2>&1)"
-    else
-      hits+=$'\n'"$(git -C "$REPO" show --no-renames -U0 --format= "$c" | "$SCAN" --diff 2>&1)"
-    fi
-  done
-  local secretbad=0
-  while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    where="${hit%: *}"
-    if [ "${#secret_ok[@]}" -gt 0 ] && printf '%s\n' "${secret_ok[@]}" | grep -qxF -- "$where"; then
-      echo "skip  possible secret at $where (--secret-ok)"; continue
-    fi
-    secretbad=1
-    bad "possible secret ($( printf '%s' "$hit" | sed 's/.*: //')) at $where; the value is not shown. Do not print it. If it may be real, it goes to the operator (rotate it, and whether to remove it from history). Only a clear false positive: run accept again with --secret-ok $where"
-  done < <(printf '%s\n' "$hits" | sort -u)
-  [ "$secretbad" -eq 1 ] || good "no likely secret in the report or in the lines this session added"
+  for c in ${mine[@]+"${mine[@]}"}; do hits+=$'\n'"$(added_by "$c" | "$SCAN" --diff 2>&1)"; done
+  ! judge_hits "$hits" ${secret_ok[@]+"${secret_ok[@]}"} || good "no likely secret in the report or in the lines this session added"
 
   if [ "${#fails[@]}" -gt 0 ]; then
     rm -f "$CHECK/pending/$item"
@@ -1088,7 +1269,7 @@ cmd_accept() {
   local newv="$head"
   [ -z "$earliest" ] || newv="$(git -C "$REPO" rev-parse "$earliest^")"
   mkdir -p "$CHECK/pending"
-  printf 'head=%s\nsha=%s\nverified=%s\ntests=%s\nmine=%s\n' "$head" "$(git -C "$REPO" rev-parse --short "$fsha")" "$newv" "$tests" "${mine[*]}" > "$CHECK/pending/$item"
+  printf 'head=%s\nsha=%s\nverified=%s\ntests=%s\ncount=%s\nmine=%s\n' "$head" "$(git -C "$REPO" rev-parse --short "$fsha")" "$newv" "$tests" "${counts% *}" "${mine[*]}" > "$CHECK/pending/$item"
   echo "RESULT: CHECKS PASS. $item is NOT recorded yet."
   echo "Next, in order:"
   echo "  1. Compare every EVIDENCE line above with what the report claims about it. A mismatch fails the report."
@@ -1109,6 +1290,7 @@ cmd_confirm() {
     echo "supervisor-check: $MAIN moved since accept passed for $item; run accept again" >&2; exit 1
   fi
   sed -n 's/^verified=//p' "$p" > "$CHECK/verified-head"
+  sed -n 's/^count=//p' "$p" | grep . > "$CHECK/tests-baseline.new" && mv "$CHECK/tests-baseline.new" "$CHECK/tests-baseline" || rm -f "$CHECK/tests-baseline.new"
   sed -n 's/^mine=//p' "$p" | tr ' ' '\n' | sed '/^$/d' >> "$CHECK/accounted"
   printf '%s\t%s\t%s\t%s\n' "$item" "$(sed -n 's/^sha=//p' "$p")" "$(date '+%Y-%m-%d %H:%M')" "$(sed -n 's/^tests=//p' "$p")" >> "$DIR/accepted.tsv"
   rm -f "$p"
@@ -1186,6 +1368,8 @@ case "$cmd" in
   grant-script) cmd_grant_script "$@" ;;
   secrets-marker) cmd_secrets_marker ;;
   resume) cmd_resume "$@" ;;
+  baseline) cmd_baseline "$@" ;;
+  adopt) cmd_adopt "$@" ;;
   accept) cmd_accept "$@" ;;
   confirm) cmd_confirm "$@" ;;
   accepted) cmd_accepted ;;

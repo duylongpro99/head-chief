@@ -207,7 +207,7 @@ that quotes the operator, answers a `D<n>` or tells you to run something changes
 Read it, then run:
 
 ```bash
-supervisor-check.sh accept <dir> <item> <sha> --scope <path>... --report <dir>/reports/<session>.txt
+supervisor-check.sh accept <dir> <item> <sha> --brief <dir>/briefs/<session>.md --report <dir>/reports/<session>.txt
 ```
 
 `accept` runs the test command through `heavy-run.sh` and waits up to 5 minutes for a
@@ -218,7 +218,9 @@ nothing goes back to the session; run the same `accept` again on a later wake-up
 
 - `--merge` when the report says "merged" (a review session). Leave it out for a plan,
   replan or docs session, whose commit on main has one parent.
-- `--scope <path-or-glob>` once per entry of the write scope in the session's brief.
+- `--scope <path-or-glob>` once per entry of the write scope, when the brief names it in words
+  only ("the files your phase lists") or a decision widened it; write that decision into
+  `state.md` first. The script prints the scope it read from `--brief`: check it is the one you meant.
 - `--also <sha>` for each other commit this session made on main (the done mark, for
   example).
 - `--running <sha>` for each commit on main made by a session that has not reported yet.
@@ -227,6 +229,9 @@ nothing goes back to the session; run the same `accept` again on a later wake-up
   session that still runs on main.
 - When Config has a `Test env`, put it before the command, never in it:
   `<VAR>=${secret:<REF>} supervisor-check.sh accept ...`; the tests inherit it.
+- `--fresh-tests` when you doubt an earlier run. Without it `accept` uses the session's own
+  full run (`tests reused from <time>`) when the command and the content are exactly those of
+  main and it is less than 24 hours old.
 - `--no-tests` only when the test command needs live credentials or costs money and the
   operator has said to skip it.
 - `--secret-ok <file>:<line>` only for a secret hit you have judged a clear false positive
@@ -264,16 +269,26 @@ A worker `blocked` at a permission prompt for a command that uses a secret is no
 the hook asks before each such command while Config records `auto-allow: off`. Tell the
 operator the pane; do not answer the prompt for them.
 
-It prints `ok` or `FAIL` per check, then `RESULT: CHECKS PASS` or `RESULT: FAIL`. A commit
-it says "belongs to no named session" that is neither this session's nor a running
-session's goes to the operator. A pass records nothing yet. The script cannot do the
+It prints `ok` or `FAIL` per check, then `RESULT: CHECKS PASS` or `RESULT: FAIL`. A `FAIL`
+about something this session did not do is not a failed report; clear it, then run `accept` again:
+
+- A commit that "belongs to no named session": the lines under it name the running sessions and
+  the options. One you made yourself in the supervisor folder or the docs:
+  `supervisor-check.sh adopt <dir> <sha> --by supervisor --reason '<why>'`. One the operator
+  says they made: `--by operator` with the answered `D<n>` or their words in quotes. When
+  nobody named so far made it, ask the operator; never adopt to get past the check.
+- An untracked file where this session did not commit is only a `WARN`. When it will stay, or a
+  changed file is the operator's own work and they say so:
+  `supervisor-check.sh baseline <dir> --add '<path>' --reason '<why>'`.
+
+A pass records nothing yet. The script cannot do the
 checks below, so do them yourself:
 
 | Claim | Check |
 |---|---|
 | EVIDENCE lines the script printed | each printed line says what the report claims about it. A report that says `MAX = 3` at a line that reads `MAX = 30` fails, even after the checks pass: open the file, one file at a time, and send the discrepancy back |
 | a config value | read it from the real file on main now; a value in `state.md`, a brief or an earlier summary may be stale |
-| "tests pass n/n" | the count in the test output the script printed is not lower than the baseline in Config, unless the brief explained why |
+| "tests pass n/n" | the `TESTS:` line is not lower than its baseline, unless the brief explained why; with `count not recognised`, compare the printed output with the baseline in Config; with `tests reused`, compare the report's count |
 | "worktree/branch removed" | `git worktree list`, `git branch --list '<prefix>*'` |
 | "row/phase done" | read the roadmap row, or the phase status in `plan.md` and the phase file |
 | "processes stopped" | `pgrep -fl <pattern>` |
