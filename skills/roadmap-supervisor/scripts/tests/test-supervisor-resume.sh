@@ -146,6 +146,28 @@ if printf '%s' "$a" | grep -q '2 decision(s) archived' && has ': 0 decision(s)' 
   && [ -z "$(grep -vxF -f "$D/state.md" "$ROOT/before" | grep -vxF -f "$D/state-archive.md")" ]; then ok "$name"; else fail "$name" "$a
 $(cat "$D/state.md" "$D/state-archive.md")"; fi
 
+t "archive-decisions keeps what names an open item in any form, an open idea or an open question"
+printf '# State\n## Items\n| Item | Title | Depends | Status |\n|---|---|---|---|\n| Phase 2: API | x | done: M1 | cooking |\n| billing-p03 | done button | - | not started |\n| Login page | x | - | review |\n| M9 | x | - | open |\n| M7 | x | - | done |\n## Decisions\n' > "$D/state.md"
+n=0; while IFS= read -r l; do n=$((n + 1)); echo "- $OLD 10:0$((n % 10)) $l" >> "$D/state.md"; done <<'X'
+KEEP phase 2 uses REST
+KEEP phases 1, 2 and 3 share a schema
+KEEP billing-p03-cook goes first
+KEEP the login page needs a logo
+KEEP M8-M9 share the schema
+KEEP M7-M10 share the schema
+KEEP p24 verified
+KEEP idea D5 (retry): open; advise: open
+KEEP D6 decides the colour
+GONE M7 merged
+GONE phase 1 merged
+X
+printf -- '- %s 10:00 KEEP old thing\n\n  KEEP with a paragraph [keep]\n\n- %s 10:00 GONE last\n' "$OLD" "$OLD" >> "$D/state.md"
+rm -f "$D/state-archive.md"; printf '# P\n\n## D6 · M7 · OPEN · 2026-12-01 10:00\nq?\nSeen: [ ]\nAnswer:\n' > "$D/ledger.md"; echo "$D/ledger.md" > "$D/ledger.path"
+run "$CHECK" archive-decisions "$D"
+if [ "$(grep -c GONE "$D/state-archive.md")" -eq 3 ] && ! grep -q KEEP "$D/state-archive.md" && ! grep -q GONE "$D/state.md" && [ "$(grep -c KEEP "$D/state.md")" -eq 11 ]; then ok "$name"; else fail "$name" "$OUT
+$(cat "$D/state-archive.md")"; fi
+rm -f "$D/ledger.path"
+
 t "archive-decisions that cannot write leaves state.md as it was"
 decisions; cp "$D/state.md" "$ROOT/before"; rm -f "$D/state-archive.md"; mkdir "$D/state-archive.md.new"; run "$CHECK" archive-decisions "$D"; rmdir "$D/state-archive.md.new"
 if [ "$RC" -ne 0 ] && cmp -s "$ROOT/before" "$D/state.md"; then ok "$name"; else fail "$name" "$OUT"; fi

@@ -60,5 +60,9 @@ t "add and action-add store a separator in the scope or title as a dash and say 
 a="$(ask 'M1 · phase 2 · x' one)"; b="$(act 'Run · it')"
 if [ "$a$b" = D1A1 ] && "$PW" list "$D" | grep -q '^D1 · M1 - phase 2 - x · unseen' && [ "$("$PW" action-list "$D")" = "A1 · Run - it" ] && [ "$(grep -c 'was stored as' "$D/err")" -eq 2 ]; then ok "$name"; else fail "$name" "$a $b $(cat "$D/err")"; fi
 
+t "a separator at the end of the scope does not break the ledger"
+ask 'foo ·' one > /dev/null; ask '· bar' two > /dev/null
+if [ "$("$PW" list "$D" | cut -d' ' -f3 | tr '\n' ' ')" = "foo bar " ]; then ok "$name"; else fail "$name" "$(cat "$L")"; fi
+
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

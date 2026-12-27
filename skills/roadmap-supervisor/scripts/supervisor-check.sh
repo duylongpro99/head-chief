@@ -94,9 +94,9 @@
 # baseline: adds what git status shows now for <path> to the baseline, with the time and reason in
 #   <dir>/.check/baseline-log: for a file that is not this supervision's and will stay.
 # adopt: accounts for a commit on main that no worker made, so accept stops asking about it.
-#   --by supervisor takes only a commit that changes nothing but the supervisor folder, docs/,
-#   plans/ or a Markdown file at the top (never CLAUDE.md or AGENTS.md). --by operator needs an
-#   answered D<n>, or the operator's own words in quotes, in the reason. The added lines are
+#   --by supervisor takes only a commit that changes nothing but the supervisor folder, text or
+#   pictures in docs/ and plans/, or a Markdown file at the top (never CLAUDE.md or AGENTS.md).
+#   --by operator needs an answered D<n>, or `operator said: "<their words>"`, in the reason. The added lines are
 #   scanned for secrets as in accept. Logged in <dir>/.check/adopted.tsv.
 # accept, then confirm: the only way an item becomes done. <sha> is the commit the report cites. Checks:
 #   - <sha> is on the main branch; with --merge it is also a --no-ff merge (two parents);
@@ -104,10 +104,11 @@
 #     the same session, an adopted commit, or a --running commit of a session that has not reported yet;
 #   - every file changed by <sha> and the --also commits is inside the scope and outside <dir>.
 #     The scope is every --scope, and with --brief (a file in <dir>) the paths its "Write scope:"
-#     names, up to "Do not touch"; words that are not paths are left out;
+#     names, up to the first negative word; a path after it ("Do not touch: ...") is a FAIL
+#     unless a longer entry allows it. Words that are not paths are left out;
 #   - the main checkout has no modified path beyond the baseline, <dir> and the --allow-dirty
 #     paths (report paths, the write scope of a session still running on main). An untracked
-#     path is a FAIL only where this session committed; elsewhere it is a WARN;
+#     path is a FAIL only in the scope or where this session committed; elsewhere it is a WARN;
 #   - the test command from setup exits 0 (skipped with --no-tests, or when none was set). When
 #     the last run of the same command through heavy-run.sh on exactly main's content passed in
 #     the last 24 hours, that result counts ("tests reused") unless --fresh-tests is given.
@@ -132,8 +133,9 @@
 # accepted: prints <dir>/accepted.tsv (item, commit, time, tests|reused|no-tests).
 # archive-decisions: moves the entries of "## Decisions" in state.md that are more than 3 days old
 #   to <dir>/state-archive.md, unchanged and in order. It keeps an entry without a date, one that
-#   names a delegation or its scope, one marked [keep], and one that names an item not done yet:
-#   the item's own ID (M1), or a part of it (M1-p04) that accepted.tsv does not have. The old
+#   names a delegation or its scope, one marked [keep], an idea or a D<n> or A<n> still open, and
+#   one that names an item not done yet: the item's own ID or label (M1, billing-p03, Phase 2),
+#   or a part of it (M1-p04) that accepted.tsv does not have. The old
 #   state.md stays as state.md.bak. An entry already in the archive is not added again. --dry-run
 #   only counts.
 # reopen: for new items in a supervision that was finished (its ledger was closed). Keeps
@@ -986,7 +988,7 @@ judge_hits() {
   local hits="$1" hit where bad=0; shift
   while IFS= read -r hit; do
     [ -n "$hit" ] || continue
-    case "$hit" in "skip "*) echo "skip  ${hit#skip }"; continue ;; esac
+    case "$hit" in $'\t'"skip "*) echo "skip  ${hit#?skip }"; continue ;; esac
     where="${hit%: *}"
     if [ "$#" -gt 0 ] && printf '%s\n' "$@" | grep -qxF -- "$where"; then
       echo "skip  possible secret at $where (--secret-ok)"; continue
@@ -1019,17 +1021,31 @@ reusable_run() {
   # The last matching run decides: a later failure on the same content cancels an earlier pass.
   awk -F'\t' -v h="$hash" -v t="$tree" -v min="$(( $(date +%s) - REUSE_SECONDS ))" \
     '$5 == t && $6 == h { at = ($3 == 0 && $1 >= min) ? $1 : "" } END { if (at == "") exit 1; print at }' \
-    "$(dirname "${HEAVY_RUN_LOCK:-$HOME/.local/state/roadmap-supervisor/heavy-run.lock}")/runs.tsv" 2>/dev/null
+    "$(dirname "${HEAVY_RUN_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/roadmap-supervisor/heavy-run.lock}")/runs.tsv" 2>/dev/null
 }
 
-# brief_scope <file>: one path or glob per line from its "Write scope:".
+# brief_scope <file>: one "+<path or glob>" per path its "Write scope:" allows and one "-<path>"
+# per path named after the first negative word (do not touch, never, not, except). A name
+# without a slash or an extension counts only in backticks: other words are prose.
 brief_scope() {
   awk '
     !on && match($0, /Write scope:/) { on = 1; $0 = substr($0, RSTART + RLENGTH); first = 1 }
     on { if (!first && ($0 ~ /^[ \t]*[-*] / || $0 ~ /^[ \t]*$/)) exit
-         first = 0; stop = match($0, /Do not touch/); print stop ? substr($0, 1, RSTART - 1) : $0; if (stop) exit }' "$1" \
-    | tr ' \t,;()`"' '\n' | sed -e "s#^$REPO/##" -e 's/[.:]*$//' -e 's#^\./##' \
-    | grep -E '/|\*|\.[A-Za-z0-9]+$' | grep -vE '^/|^[*./]+$|\.\.|<|>' | sort -u
+         first = 0; printf "%s ", $0 }' "$1" \
+    | sed -e 's#`\([^`/ ]*\)`# ./\1 #g' | tr ' \t,;()`"' '\n' | awk '
+        BEGIN { sign = "+" }
+        { w = tolower($0); gsub(/[^a-z]/, "", w) }
+        w ~ /^(not|dont|never|except|excluding|without|nor)$/ { sign = "-"; next }
+        $0 != "" { print sign $0 }' \
+    | sed -e "s#^\([+-]\)$REPO/#\1#" -e 's/[.:]*$//' | grep -E '/|\*|\.[A-Za-z0-9]+$' \
+    | sed -e 's#^\([+-]\)\./#\1#' | grep -vE '^.(/|[*./]*$)|\.\.|<|>' | sort -u
+}
+
+# longest <path> <pattern>...: the length of the longest pattern that matches, 0 without one.
+longest() {
+  local f="$1" p n=0; shift
+  for p in "$@"; do if [ "${#p}" -gt "$n" ] && matches "$f" "$p"; then n="${#p}"; fi; done
+  echo "$n"
 }
 
 cmd_baseline() {
@@ -1079,13 +1095,17 @@ cmd_adopt() {
   if [ "$by" = supervisor ]; then
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      case "$f" in CLAUDE.md|AGENTS.md) ;; docs/*|plans/*) continue ;; */*) ;; *.md) continue ;; esac
+      case "$f" in
+        CLAUDE.md|AGENTS.md|*/CLAUDE.md|*/AGENTS.md) ;;
+        docs/*.md|docs/*.mdx|docs/*.txt|docs/*.svg|docs/*.png|plans/*.md|plans/*.txt) continue ;;
+        */*) ;; *.md) continue ;;
+      esac
       [ -n "$REL" ] && matches "$f" "$REL" && continue
       bad "$f is neither in the supervisor folder nor documentation: a worker's commit goes through accept, the operator's needs --by operator"
     done < <(files_of "$fsha")
-  elif ! printf '%s' "$reason" | grep -qE '"[^"]+"|“[^”]+”'; then
+  elif ! grep -qE 'operator said: *("[^"]+"|“[^”]+”)' <<< "$reason"; then
     d="$(printf '%s' "$reason" | grep -oE '(^|[^A-Za-z0-9])D[0-9]+' | grep -oE 'D[0-9]+' | head -n 1)"
-    if [ -z "$d" ]; then bad "--by operator needs the answered D<n>, or the operator's own words in quotes, in --reason"
+    if [ -z "$d" ]; then bad "--by operator needs the answered D<n>, or operator said: \"<their words>\", in --reason"
     elif [ -z "$(grep -hE "^## $d · .* · ANSWERED · " "$DIR"/pending-decisions*.md "$(head -n 1 "$DIR/ledger.path" 2>/dev/null)" 2>/dev/null)" ]; then
       bad "$d is not an answered decision of this supervisor"
     fi
@@ -1189,8 +1209,12 @@ cmd_accept() {
     changed+="$(files_of "$c")"$'\n'
   done
   changed="$(printf '%s' "$changed" | sed '/^$/d' | sort -u)"
+  local deny=()
   if [ -n "$brief" ]; then
     local named; named="$(brief_scope "$brief")"
+    while IFS= read -r x; do [ -z "$x" ] || deny+=("$x"); done <<< "$(sed -n 's/^-//p' <<< "$named")"
+    named="$(sed -n 's/^+//p' <<< "$named")"
+    [ "${#deny[@]}" -eq 0 ] || echo "scope: the brief forbids: ${deny[*]}"
     if [ -n "$named" ]; then
       echo "scope: from the brief: $(printf '%s' "$named" | tr '\n' ' ')"
       [ "${#scope[@]}" -eq 0 ] || echo "WARN  --scope ${scope[*]} goes beyond the brief: that needs a decision recorded in state.md"
@@ -1203,7 +1227,10 @@ cmd_accept() {
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       if [ -n "$REL" ] && matches "$f" "$REL"; then outside=1; bad "changed a file in the supervisor folder: $f"
-      elif ! matches "$f" "${scope[@]}"; then outside=1; bad "changed a file outside the write scope: $f"; fi
+      elif ! matches "$f" "${scope[@]}"; then outside=1; bad "changed a file outside the write scope: $f"
+      # The narrower entry wins: src/ allowed and src/auth/ forbidden, or the other way round.
+      elif [ "${#deny[@]}" -gt 0 ] && matches "$f" "${deny[@]}" && [ "$(longest "$f" "${deny[@]}")" -ge "$(longest "$f" "${scope[@]}")" ]; then
+        outside=1; bad "changed a file the brief forbids: $f"; fi
     done <<< "$changed"
     [ "$outside" -eq 1 ] || good "$(printf '%s\n' "$changed" | grep -c . || true) changed file(s), all inside the write scope"
   fi
@@ -1212,7 +1239,8 @@ cmd_accept() {
   local dirtybad=0 path
   # touches <path>: this session committed the path, or a file in the same folder (not the top).
   touches() {
-    local dir="$1"
+    local dir="$1" p
+    for p in ${scope[@]+"${scope[@]}"}; do if matches "${dir%/}" "$p" || [[ "$p" == "$dir"* ]]; then return 0; fi; done
     case "$dir" in */) ;; */*) dir="${dir%/*}/" ;; esac
     printf '%s\n' "$changed" | awk -v d="$dir" '$0 == d || (d ~ /\/$/ && index($0, d) == 1) { f = 1 } END { exit !f }'
   }
@@ -1224,10 +1252,10 @@ cmd_accept() {
     # An untracked folder is listed once ("?? plans/"): accept it when the supervisor folder is inside.
     if [ -n "$REL" ] && [[ "$REL/" == "$path"* ]] && [[ "$path" == */ ]]; then continue; fi
     if [ "${#dirty[@]}" -gt 0 ] && matches "${path%/}" "${dirty[@]}"; then continue; fi
-    # Someone else's stray file says nothing about this session; one where it committed may be
-    # a file it forgot to add.
+    # Someone else's stray file says nothing about this session. One where it committed, or in
+    # its scope, may be a file it forgot to add: the tests here would pass only because of it.
     if [ "${line:0:2}" = '??' ] && ! touches "$path"; then
-      echo "WARN  untracked in the main checkout, not where this session committed: $path (if it will stay: $(q "$SELF") baseline $(q "$DIR") --add $(q "$path") --reason '<why>')"; continue
+      echo "WARN  untracked in the main checkout, not in this session's scope: $path (if it will stay: $(q "$SELF") baseline $(q "$DIR") --add $(q "$path") --reason '<why>')"; continue
     fi
     dirtybad=1; bad "main checkout is not clean: $line"
   done < <(git -C "$REPO" status --porcelain)
@@ -1364,34 +1392,62 @@ if start is None:
     sys.exit(0)
 end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
 
-# Items not done: the first word of each row of the Items table whose status does not say done.
-open_ids, in_items = set(), False
+# Items not done: the ID or label that starts each row of the Items table, unless its status
+# column says done. Without a status column every row counts as open.
+open_ids, in_items, col = set(), False, None
 for l in lines:
     if l.startswith("## "):
-        in_items = l.startswith("## Items")
+        in_items, col = l.startswith("## Items"), None
     elif in_items and l.startswith("|"):
-        cells = [c.strip() for c in l.strip().strip("|").split("|")]
-        m = re.match(r"[*`]*([A-Za-z]*[0-9][\w.]*|[A-Za-z][\w.-]*[0-9])", cells[0])
-        if not m or len(cells) < 2:
+        cells = [c.strip().strip("*`~ ") for c in l.strip().strip("|").split("|")]
+        if col is None:
+            col = next((i for i, c in enumerate(cells) if re.match(r"(status|trạng thái)\b", c, re.I)), -1)
             continue
-        # The whole item is done: a cell is "done ...", or says "<ID> DONE" in so many words.
-        ident = m.group(1)
-        if not any(re.match(r"[*`]*(done|xong|cancelled)\b", c, re.I) or re.search(re.escape(ident) + r" DONE\b", c) for c in cells[1:]):
+        if not cells[0] or re.fullmatch(r"[-: ]+", cells[0]):
+            continue
+        # "M1 MVP", "billing-p03": the first word; "Phase 2: API": both; "Login page": all of it.
+        m = re.match(r"\S*\d[\w.-]*(?=$|[\s:(,])|\S+ \d[\w.]*|[^:(]+", cells[0])
+        ident = m.group(0).strip().rstrip(".:") if m else cells[0]
+        status = cells[col] if 0 <= col < len(cells) else ""
+        if not (re.match(r"(done|xong|hoàn thành|cancelled)\b", status, re.I) or re.search(re.escape(ident) + r" DONE\b", status)):
             open_ids.add(ident)
 try:
     accepted = {l.split("\t")[0] for l in open(os.path.join(d, "accepted.tsv"), encoding="utf-8")}
 except OSError:
     accepted = set()
 
-def names_open_item(entry):
-    for m in re.finditer(r"(?<![\w-])([A-Za-z]*[0-9][\w.]*?)((?:-[A-Za-z0-9]+)*)(?![\w-])", entry):
-        if m.group(1) not in open_ids:
-            continue
-        parts = m.group(2).split("-")[1:]
-        # M1-p04-review belongs to M1-p04: done when any prefix of it was accepted.
-        if not parts or not any("-".join([m.group(1)] + parts[:n]) in accepted for n in range(1, len(parts) + 1)):
-            return True
-    return False
+# Questions and actions the operator has not closed yet.
+waiting = set()
+try:
+    files = [open(os.path.join(d, "ledger.path"), encoding="utf-8").readline().strip()]
+except OSError:
+    files = [os.path.join(d, "pending-decisions.md")]
+for f in files + [os.path.join(d, "operator-actions.md")]:
+    try:
+        waiting.update(re.findall(r"^## ([DA]\d+) · (?:.* · )?OPEN · ", open(f, encoding="utf-8").read(), re.M))
+    except OSError:
+        pass
+
+def still_open(entry):
+    if re.search(r"\bidea D\d+\b.*\bopen\b", entry, re.I | re.S) or waiting & set(re.findall(r"\b[DA]\d+\b", entry)):
+        return True
+    for ident in open_ids:
+        for m in re.finditer(r"(?<!\w)" + re.escape(ident) + r"((?:-\w+)*)(?!\w)", entry, re.I):
+            parts = m.group(1).split("-")[1:]
+            # M1-p04-review belongs to M1-p04: done when any prefix of it was accepted.
+            if not parts or not any("-".join([ident] + parts[:n]) in accepted for n in range(1, len(parts) + 1)):
+                return True
+        m = re.fullmatch(r"(\D*?)(\d+)", ident)
+        if m:
+            word, num = re.escape(m.group(1).strip()), int(m.group(2))
+            # "M0-M5", "phases 2 to 4", "phases 1, 2 and 3".
+            for a, b in re.findall(word + r"s?\s*(\d+)\s*(?:-|–|to|đến)\s*(?:" + (word or "(?!)") + r")?\s*(\d+)", entry, re.I) if word else ():
+                if int(a) <= num <= int(b):
+                    return True
+            if word and re.search(word + r"s?\s+(?:\d+\s*(?:,|and|và|\+|/)\s*)+" + m.group(2) + r"\b", entry, re.I):
+                return True
+    # A part named alone ("p24 verified") is finished only when some item's part of that name is.
+    return any(not any(a.endswith("-" + p) for a in accepted) for p in re.findall(r"(?<![\w-])p\d+\b", entry))
 
 DELEGATED = re.compile(r"\[keep\]|delegat|scope:|\bcovers\b|authori[sz]|ủy quyền|uỷ quyền", re.I)
 limit = datetime.date.today() - datetime.timedelta(days=3)
@@ -1399,10 +1455,10 @@ entries, head = [], []
 for l in lines[start + 1:end]:
     if re.match(r"[-*] ", l):
         entries.append([l])
-    elif entries and l.strip() and l[0] in " \t":
-        entries[-1].append(l)          # a wrapped line belongs to its entry
+    elif entries and (not l.strip() or l[0] in " \t"):
+        entries[-1].append(l)          # wrapped lines and paragraphs belong to their entry
     elif entries:
-        entries.append([l])            # a blank line or other text stays where it is
+        entries.append([l])            # other text stays where it is
     else:
         head.append(l)
 keep, move = [], []
@@ -1413,7 +1469,7 @@ for e in entries:
         old = bool(m) and datetime.date(*map(int, m.groups())) < limit
     except ValueError:
         old = False
-    (move if old and not DELEGATED.search(whole) and not names_open_item(whole) else keep).append(whole)
+    (move if old and not DELEGATED.search(whole) and not still_open(whole) else keep).append(whole)
 
 size = len(text.encode())
 moved = sum(len(e.encode()) for e in move)

@@ -341,6 +341,8 @@ require_open() {
 # header, written as " - ". Says so on stderr.
 plain_title() {
   local s="$3"
+  # At either end it would leave an empty field.
+  while :; do case "$s" in "· "*) s="${s#· }" ;; *" ·") s="${s% ·}" ;; "·") s="-" ;; *) break ;; esac; done
   while [ "${s#* · }" != "$s" ]; do s="${s%% · *} - ${s#* · }"; done
   [ "$s" = "$3" ] || echo "pending-watch: $1: ' · ' separates header fields, so the $2 was stored as '$s'" >&2
   printf '%s' "$s"

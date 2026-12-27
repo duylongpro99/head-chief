@@ -6,7 +6,7 @@
 #
 # Prints one line per hit: "<file>:<line>: <kind>". The matched value is never printed.
 # With --diff, an sk- API key in a test path whose value marks itself as made up (fake, test,
-# example or dummy after a "-" or "_") is printed as "skip <file>:<line>: ..." and is no hit.
+# example or dummy after a "-" or "_") is printed as "<tab>skip <file>:<line>: ..." and is no hit.
 # No other kind is ever skipped.
 # Exit 0 when nothing matched, 1 when something did, 2 on a usage error.
 #
@@ -56,7 +56,7 @@ scan_records() {
     {
       where = $1; ln = $2; t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t)
       for (i = 1; i <= NK; i++) if (t ~ K[i]) {
-        if (i == 5 && made_up(t)) printf "skip %s:%s: sk- API key that marks itself as fake, in a test path\n", where, ln
+        if (i == 5 && made_up(t)) printf "\tskip %s:%s: sk- API key that marks itself as fake, in a test path\n", where, ln
         else hit(N[i])
       }
       # scheme://[user]:password@host. The password runs to the last "@" of the token.

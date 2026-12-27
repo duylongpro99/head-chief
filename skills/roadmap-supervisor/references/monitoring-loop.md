@@ -308,9 +308,10 @@ about something this session did not do is not a failed report; clear it, then r
 - A commit that "belongs to no named session": the lines under it name the running sessions and
   the options. One you made yourself in the supervisor folder or the docs:
   `supervisor-check.sh adopt <dir> <sha> --by supervisor --reason '<why>'`. One the operator
-  says they made: `--by operator` with the answered `D<n>` or their words in quotes. When
+  says they made: `--by operator` with the answered `D<n>`, or `operator said: "<their words>"`, as the reason. When
   nobody named so far made it, ask the operator; never adopt to get past the check.
-- An untracked file where this session did not commit is only a `WARN`. When it will stay, or a
+- An untracked file outside this session's scope is only a `WARN`; inside it, ask the session
+  whether it forgot to commit the file. When it will stay, or a
   changed file is the operator's own work and they say so:
   `supervisor-check.sh baseline <dir> --add '<path>' --reason '<why>'`.
 

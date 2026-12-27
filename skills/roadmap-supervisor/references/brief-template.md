@@ -65,13 +65,13 @@ Checks
 - A flaky test: rerun it alone and report it; do not edit the test to pass.
 
 Rules
-- Write scope: <paths or globs from the top of the repository, separated by commas>. Do not touch: <paths, live data, user config, external accounts>.
+- Write scope: <paths or globs from the top of the repository, separated by commas; a name without a slash in backticks>. Do not touch: <paths, live data, user config, external accounts>.
 - Conventional commits ending with: <the attribution line your own session was given>. No plan, phase, milestone or gate IDs in
   code, comments, test names, commits or branch names. `git add` explicit paths only.
 - <Merge rules for review: fix small findings on the branch; `git merge --no-ff`
   locally; mark the roadmap row or the phase status in plan.md done; remove the worktree
   and branch. Where the operator merges on GitHub: open the PR, do not merge, leave the
-  worktree and branch.>
+  worktree and branch, and cite code as plain `path:line`: a squash merge drops your commits.>
 - No GitHub unless stated. Stop every process you start (<pgrep check>). Start no second
   heavy command while one of yours is running.
 - Use a secret only through `${secret:<REF>}` as an env prefix before the command that needs

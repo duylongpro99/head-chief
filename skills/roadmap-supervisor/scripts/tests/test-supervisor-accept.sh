@@ -9,7 +9,7 @@ t() { name="$1"; total=$((total + 1)); }
 RUNS="$(dirname "$HEAVY_RUN_LOCK")/runs.tsv"
 FAKE="sk-""fake-abcdefghijklmnopqrstuvwx"; REAL="sk-""Zq81LmNoPq92RsTuVwXy03AbCdEf"
 
-t "an untracked file is only a warning, unless this session committed next to it; a changed file fails"
+t "an untracked file is only a warning, unless it lies in this session's scope or next to its commits; a changed file fails"
 new_repo stray; merge_branch m1 src/pkg/f.py 'x = 1'; mkdir -p "$R/other"; echo n > "$R/other/notes.txt"
 run "$CHECK" accept "$D" M1 "$SHA" --merge --scope src; a="$RC$OUT"
 echo x > "$R/src/pkg/forgotten.py"; run "$CHECK" accept "$D" M1 "$SHA" --merge --scope src; b="$RC$OUT"; rm "$R/src/pkg/forgotten.py"
@@ -47,8 +47,8 @@ run "$CHECK" adopt "$D" "$CODE" --by operator --reason "they did it"; a=$RC
 printf '## D3 · M1 · ANSWERED · 2026-12-01 10:00\n\n## D4 · M1 · OPEN\n' > "$D/pending-decisions.archive.md"
 run "$CHECK" adopt "$D" "$CODE" --by operator --reason "allowed by D4"; b=$RC; run "$CHECK" adopt "$D" "$CODE" --by operator --reason "allowed by D3"; c=$RC
 echo "K = '$REAL'" > "$R/src/k.py"; g add src; g commit -q -m "feat: k"; K="$(g rev-parse HEAD)"
-run "$CHECK" adopt "$D" "$K" --by operator --reason 'they said "I pushed k myself"'; d="$RC$OUT"
-run "$CHECK" adopt "$D" "$K" --by operator --reason 'they said "I pushed k myself"' --secret-ok src/k.py:1
+run "$CHECK" adopt "$D" "$K" --by operator --reason 'operator said: "I pushed k myself"'; d="$RC$OUT"
+run "$CHECK" adopt "$D" "$K" --by operator --reason 'operator said: "I pushed k myself"' --secret-ok src/k.py:1
 if [ "$a$b$c" = 110 ] && [[ "$d" == 1*"possible secret (sk- API key) at src/k.py:1"* ]] && [[ "$d" != *"$REAL"* ]] && [ "$RC" -eq 0 ]; then ok "$name"; else fail "$name" "$a$b$c $d
 $OUT"; fi
 
@@ -60,7 +60,7 @@ merge_branch m2 src/b/f.py 'x = 1'; run "$CHECK" accept "$D" M1 "$SHA" --merge -
 printf -- '- Write scope: your branch and worktree, only the files your phase file lists. Do not touch: docs/\n' > "$D/briefs/prose.md"
 run "$CHECK" accept "$D" M1 "$SHA" --merge --brief "$D/briefs/prose.md"; c="$RC$OUT"
 cp "$D/briefs/M1-cook.md" "$ROOT/forged.md"; run "$CHECK" accept "$D" M1 "$SHA" --merge --brief "$ROOT/forged.md"
-if [[ "$a" == 0*"scope: from the brief: docs/a.md src/a/**"* ]] && [[ "$b" == 1*"outside the write scope: src/b/f.py"* ]] \
+if [[ "$a" == 0*"forbids: docs/x.md src/b/**"*"scope: from the brief: docs/a.md src/a/**"* ]] && [[ "$b" == 1*"outside the write scope: src/b/f.py"* ]] \
   && [[ "$c" == 1*"names no path"*"no --scope given"* ]] && [ "$RC" -eq 2 ]; then ok "$name"; else fail "$name" "$a
 == $b
 == $c
@@ -134,6 +134,36 @@ if [[ "$a" == 2*"was not finished"* ]] && [[ "$b" == 2*"running session"* ]] && 
 == $b
 == $c
 == $OUT"; fi
+
+t "--brief never reads a forbidden path as allowed, whatever the wording, and the narrower entry wins"
+new_repo deny; mkdir -p "$D/briefs"; merge_branch m1 web/x.ts 'x'; bad=""
+scope() { printf -- '- Write scope: %s\n' "$1" > "$D/briefs/b.md"; run "$CHECK" accept "$D" M1 "$SHA" --merge --no-tests --brief "$D/briefs/b.md"; [ "$RC" = "$2" ] || bad="$bad [$1]"; }
+scope '`web/`, src/' 0; scope '`src/`. Do NOT touch: `web/`.' 1; scope "\`src/\`. Don't touch \`web/\`." 1; scope 'everything under src/; never edit web/ or docs/*' 1
+scope 'src/ only (not web/x.ts, read-only)' 1; scope 'web/. Do not touch: web/x.ts' 1; scope 'web/x.ts. Do not touch: other files in web/' 0
+merge_branch m2 Makefile 'all:'; SHA="$(g rev-parse HEAD)"; echo "$(g rev-parse HEAD^1)" > "$D/.check/verified-head"
+scope 'the `Makefile`' 0; scope 'the Makefile' 1
+if [ -z "$bad" ]; then ok "$name"; else fail "$name" "wrong:$bad
+$OUT"; fi
+
+t "an untracked file in the write scope fails, also a new folder and a file at the top"
+new_repo forgot; merge_branch m1 src/a.py 'x = 1'; mkdir -p "$R/lib/new"; echo n > "$R/lib/new/b.py"
+run "$CHECK" accept "$D" M1 "$SHA" --merge --scope src --scope lib; a=$RC; rm -r "${R:?}/lib"; echo n > "$R/new.py"
+run "$CHECK" accept "$D" M1 "$SHA" --merge --scope src --scope new.py; b=$RC; run "$CHECK" accept "$D" M1 "$SHA" --merge --scope src
+if [ "$a$b$RC" = 110 ]; then ok "$name"; else fail "$name" "$a$b $OUT"; fi
+
+t "adopt refuses a script in docs and a quoted word that is not the operator's"
+new_repo adopt2; echo x > "$R/docs/run.sh"; g add docs; g commit -q -m "docs: x"; X="$(g rev-parse HEAD)"
+run "$CHECK" adopt "$D" "$X" --by supervisor --reason x; a=$RC; run "$CHECK" adopt "$D" "$X" --by operator --reason 'fix for "limits" page'
+if [ "$a$RC" = 11 ]; then ok "$name"; else fail "$name" "$a $OUT"; fi
+
+t "a path that starts with the word skip cannot hide a real key"
+new_repo skip; merge_branch m1 'skip me/k.py' "k = '$REAL'"; run "$CHECK" accept "$D" M1 "$SHA" --merge --scope 'skip me'
+if [ "$RC" -eq 1 ] && has "possible secret (sk- API key)"; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "a run recorded under XDG_STATE_HOME is found there"
+new_repo xdg; merge_branch m1 src/f.py 'x = 1'; g worktree add -q "$ROOT/wx" -b rx main
+(unset HEAVY_RUN_LOCK; export XDG_STATE_HOME="$ROOT/xdg"; cd "$ROOT/wx" && "$HR" -c 'sh test.sh' > /dev/null 2>&1; "$CHECK" accept "$D" M1 "$SHA" --merge --scope src) > "$ROOT/xdg.out" 2>&1
+OUT="$(cat "$ROOT/xdg.out")"; if has "tests reused from"; then ok "$name"; else fail "$name" "$OUT"; fi
 
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]
