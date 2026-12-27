@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for cancelling, replacing and naming items of the pending-decisions ledger and the
 # operator actions (pending-watch.sh). No watcher, no model, no real Herdr.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PW="$HERE/../pending-watch.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/pending-close-items-test.XXXXXX")"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for pending-watch.sh with stub `herdr` and `terminal-notifier` on PATH. No model, no real Herdr.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SCRIPT="$HERE/../pending-watch.sh"

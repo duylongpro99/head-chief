@@ -1037,15 +1037,18 @@ reusable_run() {
 # brief_scope <file>: what a brief says about paths, one per line. "+<path>": the first sentence
 # after "Write scope:", up to a word such as not or except. "-<path>": the first sentence after
 # "Do not touch", there or in a bullet of its own. "?<path>": named in any other way in those
-# places; the script does not guess whether it is allowed. A name without a slash or an
+# places; the script does not guess whether it is allowed. An unusual wording inside the first
+# sentence ("src/a/ and src/b/, the second for M2") still reads as allowed: use "Do not touch:". A name without a slash or an
 # extension counts only in backticks: other words are prose.
 brief_scope() {
   python3 -I - "$1" "$REPO" <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 repo = sys.argv[2] + "/"
-LABEL = re.compile(r"\b(?:do not|don['’]t|never) touch\b\W*?:?", re.I)
-TURN = re.compile(r"(?<!\w)(?:not|no|don['’]t|never|except|excluding|without|nor|avoid|nothing|outside|leave|keep|off|other than|không|trừ|ngoài|cấm|đừng|tránh)(?!\w)", re.I)
+# "Never change the API in src/api" is about behaviour: other verbs count only right before a path or a colon.
+LABEL = re.compile(r"(?<!\w)(?:(?:do not|don['’]t|never) (?:touch\b|(?:edit|modify|change|write)(?: to)?(?=[*\s]*:|\s*`|\s+[\w.-]*/))|(?:không|đừng) (?:đụng|chạm|sửa)(?: vào| tới)?(?!\w)|(?:forbidden|off limits)(?=[*\s]*:))\W*?:?", re.I)
+CLOSED = re.compile(r"off[ -]limits|read[ -]only|belongs? to|chỉ đọc", re.I)
+TURN = re.compile(r"(?<!\w)(?:not|no|don['’]t|never|except|excluding|without|nor|avoid|nothing|outside|leave|keep|off(?![ -]limits)|other than|không|trừ|ngoài|cấm|đừng|tránh)(?!\w)", re.I)
 
 def block(i, start):
     """The text from there to the end of its bullet; deeper bullets belong to it."""
@@ -1070,7 +1073,9 @@ def read(text, sign):
     first, _, rest = (re.split(r"(?<!e\.g)(?<!i\.e)(?<!etc)(\.)(?=[*\s]|$)", text, maxsplit=1) + ["", ""])[:3]
     turn = TURN.search(first)
     if turn: first, rest = first[:turn.start()], first[turn.end():] + " " + rest
-    found[sign].update(paths(first)); found["?"].update(paths(rest))
+    for clause in re.split(r"[,;()]|\bbut\b|\bnhưng\b", first) if sign == "+" else [first]:
+        found["?" if sign == "+" and CLOSED.search(clause) else sign].update(paths(clause))
+    found["?"].update(paths(rest))
 
 i, seen = 0, False
 while i < len(lines):
@@ -1449,7 +1454,7 @@ end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## "
 
 # Items not done: the ID or label that starts each row of the Items table, unless its status
 # column says done. Without a status column every row counts as open, and so does a bullet.
-open_ids, in_items, col, rows = set(), False, None, 0
+open_ids, in_items, col, name, rows = set(), False, None, 0, 0
 for i, l in enumerate(lines):
     if l.startswith("## "):
         in_items, col = l.startswith("## Items"), None
@@ -1460,14 +1465,16 @@ for i, l in enumerate(lines):
         # A line above |---| is a header: a second table may have other columns.
         if col is None or (i + 1 < len(lines) and re.fullmatch(r"\|[-:| ]+\|?\s*", lines[i + 1])):
             col = next((i for i, c in enumerate(cells) if re.match(r"(status|trạng thái)\b", c, re.I)), -1)
+            name = next((i for i, c in enumerate(cells) if re.match(r"(item|id|phase|milestone|mục|hạng mục)\b", c, re.I)), 1 if col == 0 and len(cells) > 1 else 0)
             continue
+        # The rest reads the name from the first cell.
+        cells[0], status = cells[name] if name < len(cells) else "", cells[col] if 0 <= col < len(cells) else ""
         if not cells[0] or re.fullmatch(r"[-: ]+", cells[0]):
             continue
         rows += 1
         # "M1 MVP", "billing-p03": the first word; "Phase 2: API": both; "Login page": all of it.
         m = re.match(r"\S*\d[\w.-]*(?=$|[\s:(,])|\S+ \d[\w.]*|[^:(]+", cells[0])
         ident = m.group(0).strip().rstrip(".:") if m else cells[0]
-        status = cells[col] if 0 <= col < len(cells) else ""
         if not (re.match(r"(done|xong|hoàn thành|cancelled)\b", status, re.I) or re.search(re.escape(ident) + r" DONE\b", status)):
             open_ids.add(ident)
 if not rows:

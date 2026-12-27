@@ -183,12 +183,13 @@ t "a usage limit without a readable time is tried again after a fixed wait"
 new_case norst; turn 60 rate_limit "limit reached"; watch_for 4; a=$RC; export WORKER_WATCH_RETRY_SECONDS=30; watch_for 8; unset WORKER_WATCH_RETRY_SECONDS
 if [ "$a" -eq 99 ] && [ "$RC" -eq 0 ] && has 'reset time not found; try again now'; then ok "$name"; else fail "$name" "$a $RC $OUT"; fi
 
-t "a session that answers after the cut ends the holding"
+t "a session that answers well after the cut ends the holding, one that answers at once does not"
 new_case other; printf '| two | W:p3 | running |\n| gone1 | W:p9 | running |\n' >> "$D/sessions.md"
 turn 600 rate_limit "limit · resets $(at 3600) (Asia/Saigon)"
-printf '{"type":"assistant","timestamp":"%s","message":{"content":[]}}\n' "$(utc 20)" > "$WORKER_WATCH_CLAUDE_DIR/projects/-p/sid-two.jsonl"
-printf '{"result":{"agents":[{"pane_id":"W:p2","agent_status":"idle","agent_session":{"value":"sid-cook"}},{"pane_id":"W:p3","agent_status":"working","agent_session":{"value":"sid-two"}}]}}' > "$CASE/agents.json"; watch_for 8
-if [ "$RC" -eq 0 ] && has 'gone gone1' && ! has 'usage-limit'; then ok "$name"; else fail "$name" "$RC $OUT"; fi
+two() { printf '{"type":"assistant","timestamp":"%s","message":{"content":[]}}\n' "$(utc "$1")" > "$WORKER_WATCH_CLAUDE_DIR/projects/-p/sid-two.jsonl"; }
+two 590
+printf '{"result":{"agents":[{"pane_id":"W:p2","agent_status":"idle","agent_session":{"value":"sid-cook"}},{"pane_id":"W:p3","agent_status":"working","agent_session":{"value":"sid-two"}}]}}' > "$CASE/agents.json"; watch_for 5; early=$RC; two 20; watch_for 8
+if [ "$early" -eq 99 ] && [ "$RC" -eq 0 ] && has 'gone gone1' && ! has 'usage-limit'; then ok "$name"; else fail "$name" "$RC $OUT"; fi
 
 t "the last turn is found behind a long tail of other entries"
 new_case tail; turn 600 server_error x; awk 'BEGIN { for (i = 0; i < 3000; i++) printf "{\"type\":\"attachment\",\"x\":\"%0400d\"}\n", i }' >> "$(T)"; check

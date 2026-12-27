@@ -205,6 +205,11 @@ run "$CHECK" archive-decisions "$D"
 if [ "$(grep -c GONE "$D/state-archive.md")" -eq 1 ] && ! grep -q KEEP "$D/state-archive.md" && [ "$(grep -c KEEP "$D/state.md")" -eq 5 ]; then ok "$name"; else fail "$name" "$OUT
 $(cat "$D/state-archive.md")"; fi
 
+t "archive-decisions finds the item names when the status column comes first"
+printf '# State\n## Items\n| Status | Item |\n|---|---|\n| open | M2 |\n| done | M1 |\n## Decisions\n- %s 10:00 supervisor: KEEP M2 waits\n- %s 10:00 supervisor: GONE M1 merged\n' "$OLD" "$OLD" > "$D/state.md"; rm -f "$D/state-archive.md"
+run "$CHECK" archive-decisions "$D"
+if grep -q KEEP "$D/state.md" && grep -q GONE "$D/state-archive.md"; then ok "$name"; else fail "$name" "$OUT"; fi
+
 t "archive-decisions moves nothing when it can read no item"
 printf '# State\n## Items\n- M1: cooking\n- M2: not started\n## Decisions\n- %s 10:00 supervisor: M2 waits\n- %s 10:00 supervisor: x\n' "$OLD" "$OLD" > "$D/state.md"; cp "$D/state.md" "$ROOT/before"
 run "$CHECK" archive-decisions "$D"

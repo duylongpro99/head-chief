@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Guards that keep the skill short and every past mistake tied to a proof. No model.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SKILL="$(cd "$HERE/../.." && pwd -P)"
 pass=0; total=0

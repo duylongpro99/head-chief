@@ -4,7 +4,7 @@
 # `herdr` on PATH. Each stub script appends its arguments to $ROOT/calls.log and exits with
 # the next code queued in $ROOT/codes/<script> (one code per line; 0 when the queue is empty).
 # No model, no real Herdr.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ES="$HERE/../envoy-session.sh"

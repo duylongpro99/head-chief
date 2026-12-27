@@ -144,6 +144,10 @@ own() { printf -- "- Write scope: %s\n$2\n" "$1" > "$D/briefs/b.md"; run "$CHECK
 own '`web/`.' '- **Do not touch:** `web/x.ts`, main.' 1; own '`web/`.' '- Do not touch: src/, main.' 0; own '`web/`.' '- Do not touch:\n  - src/\n  - web/x.ts' 1
 for w in 'Không đụng' 'Avoid' 'Keep out of' 'No changes in' 'Hands off' 'Kindly skip'; do own "\`web/\`. $w \`web/x.ts\`." '' 1; done
 own 'docs/x.md (not yet created), `web/`' '' 1; own 'docs/x.md (not yet created), `web/`' '' 0 web/; own '`web/`. Không đụng `web/x.ts`.' '' 1 web/
+for w in 'Do not edit:' 'Do not modify' 'Không đụng:' 'Không sửa' '**Forbidden:**' 'Never write to'; do own '`web/`.' "- $w \`web/x.ts\`" 1; done
+own '`web/`. Do not touch: docs/** (read only), `web/x.ts`.' '' 1; has 'the brief forbids: docs/** web/x.ts' || bad="$bad read-only"
+own '`web/`.' '- Never change the API that web/x.ts has.' 0
+for w in '`web/`, but `web/x.ts` belongs to M2-cook.' '`web/`; `web/x.ts` is off limits.' '`web/` (`web/x.ts` is read-only).'; do own "$w" '' 1; done
 merge_branch m2 Makefile 'all:'; SHA="$(g rev-parse HEAD)"; echo "$(g rev-parse HEAD^1)" > "$D/.check/verified-head"
 scope 'the `Makefile`' 0; scope 'the Makefile' 1
 if [ -z "$bad" ]; then ok "$name"; else fail "$name" "wrong:$bad

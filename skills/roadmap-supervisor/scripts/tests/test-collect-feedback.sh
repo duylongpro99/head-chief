@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for collect-feedback.sh on throwaway projects. No model.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 CF="$HERE/../collect-feedback.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/collect-feedback-test.XXXXXX")"; ROOT="$(cd "$ROOT" && pwd -P)"

@@ -24,8 +24,9 @@
 #   usage-limit   the turn was cut by a usage limit. The supervisor most likely shares the
 #                 account, so a wake-up now would be cut too: watch sends the operator a Herdr
 #                 notification, holds every event back, and reports 2 minutes after the reset
-#                 time, or 30 minutes after the cut when that time cannot be read. A turn of any
-#                 watched session that succeeds after the cut ends the holding. check reports
+#                 time, or 30 minutes after the cut when that time cannot be read. A watched
+#                 session that answers more than 5 minutes after the cut ends the holding; an
+#                 earlier answer may only be a request that was already on its way. check reports
 #                 it at once.
 #   gone          the pane or its agent is no longer there
 #   unreadable    a running row has no pane ID or a name with a space or a slash: not watched
@@ -313,7 +314,7 @@ if mode == "watch":
         run("herdr", "notification", "show", "Hết hạn mức Claude", "--body", "%s đã dừng. Mở lại: %s. Nếu bạn mở lại sớm hơn, gõ continue trong pane của phiên giám sát." % (name, reset or "không rõ giờ"), "--sound", "request")
         before.append(key)
         with open(told, "w") as f: f.write("\n".join(before[-50:]))
-    if not due and any(not any(t > end for t in answers) for _, end, _ in limited): print("hold")
+    if not due and any(not any(t > end + 300 for t in answers) for _, end, _ in limited): print("hold")
     tmp = os.path.join(state, "cond.json.tmp")
     with open(tmp, "w") as f: json.dump(cond, f)
     os.replace(tmp, os.path.join(state, "cond.json"))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for test-run-guard.py: each command is fed as PreToolUse hook JSON. No model, no runner.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 GUARD=(python3 -I "$HERE/../test-run-guard.py")
