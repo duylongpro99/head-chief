@@ -278,6 +278,26 @@ reason up before you act:
   `references/operator-gate.md` says.
 - Never retry a refused ref in a loop; the hook rate-limits requests.
 
+### A pull request the operator merges
+
+When the project merges on GitHub, the review session ends with a reviewed pull request, not a
+merge. Its brief says so ("open the PR, do not merge"), and nobody but the operator merges it.
+
+1. Verify the review report as usual, but run no `accept` yet: nothing is on main. Write
+   `waiting on operator merge (A<n>)` in the item's status and add the action with
+   `action-add`: the PR link, what the review found, `Check:` the PR shows "Merged",
+   `Rollback:` revert the merge on GitHub. Leave the worktree and branch in place.
+2. On each wake-up while an item waits like this (a `NO CHANGE` wake-up too) run, in the repository,
+   `gh pr view <number> --json state,mergeCommit`. `OPEN`: nothing to do.
+3. `MERGED`: `git fetch origin`, then in the main checkout `git merge --ff-only origin/<main>`.
+   When that is refused, main has local commits GitHub does not: stop and ask the operator;
+   never merge, rebase or reset main yourself. Then run `accept` with the `mergeCommit` SHA, with `--merge` only when that
+   commit has two parents (`git rev-list --parents -n 1 <sha>`): a squash or rebase merge has
+   one. After `confirm`, close the action with `action-done <dir> A<n> 'merged on GitHub'` and
+   remove the worktree and branch.
+4. `CLOSED` without a merge commit: ask with a `D<n>` whether to change the work, open it
+   again, or drop the item; `action-cancel` the `A<n>`.
+
 A worker `blocked` at a permission prompt for a command that uses a secret is not refused:
 the hook asks before each such command while Config records `auto-allow: off`. Tell the
 operator the pane; do not answer the prompt for them.

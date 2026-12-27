@@ -70,7 +70,8 @@ Rules
   code, comments, test names, commits or branch names. `git add` explicit paths only.
 - <Merge rules for review: fix small findings on the branch; `git merge --no-ff`
   locally; mark the roadmap row or the phase status in plan.md done; remove the worktree
-  and branch.>
+  and branch. Where the operator merges on GitHub: open the PR, do not merge, leave the
+  worktree and branch.>
 - No GitHub unless stated. Stop every process you start (<pgrep check>). Start no second
   heavy command while one of yours is running.
 - Use a secret only through `${secret:<REF>}` as an env prefix before the command that needs
