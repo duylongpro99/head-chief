@@ -24,7 +24,8 @@
 # - Not started after --timeout seconds (default ${HEAVY_RUN_TIMEOUT_SECONDS:-1800}): exit 75
 #   without running the command. Report that; do not run the command without the lock.
 # - --max-load <n>: when first in the queue and the lock is free, wait until the 1-minute load
-#   is below <n> before taking the lock. This counts towards --timeout. Never write such a wait
+#   is below <n> before taking the lock. This counts towards --timeout, and runs behind it that
+#   accept the load go first meanwhile, so on a machine that stays busy it can end in 75. Never write such a wait
 #   inside the command: it would hold the lock while nothing runs.
 # - --max-run <seconds> (default ${HEAVY_RUN_MAX_SECONDS:-3600}, 0 for no limit): a command that
 #   runs longer is stopped with every process it started (TERM, then KILL 10 seconds later),
@@ -89,9 +90,10 @@ alive() {
   fi
   [ -n "$now" ] && { [ -z "$2" ] || [ "$now" = "$2" ]; }
 }
-# A waiter held back by its own --max-load marks its ticket, so that those behind it may pass;
-# it keeps its place for when the load falls.
-aside() { [ -e "$QUEUE/.load-$1" ]; }
+# A waiter held back by its own --max-load writes that limit next to its ticket, so that those
+# behind it may pass while the load is that high. The load decides, not the file alone: when it
+# falls, the waiter is first again at once, also before it has looked itself.
+aside() { local m; m="$(cat "$QUEUE/.load-$1" 2>/dev/null)"; [ -n "$m" ] && over "$m"; }
 # my_place <tickets>: how many tickets up to and including ours are not standing aside.
 my_place() {
   local t n=1
@@ -236,12 +238,8 @@ load_now() {
   case "$l" in *[!0-9.]*) ;; *) echo "$l" ;; esac
 }
 # load_high: --max-load was given and the load is not below it. A load that cannot be read never blocks.
-load_high() {
-  local l
-  [ -n "$MAXLOAD" ] || return 1
-  l="$(load_now)"
-  [ -n "$l" ] && awk -v l="$l" -v m="$MAXLOAD" 'BEGIN { exit !(l >= m) }'
-}
+load_high() { [ -n "$MAXLOAD" ] && over "$MAXLOAD"; }
+over() { local l; l="$(load_now)"; [ -n "$l" ] && awk -v l="$l" -v m="$1" 'BEGIN { exit !(l >= m) }'; }
 # The arrival time in microseconds; whole seconds where perl is missing.
 arrival() { perl -MTime::HiRes=time -e 'printf "%018d", time() * 1000000' 2>/dev/null || printf '%018d' "$(date +%s)000000"; }
 # clean_tree: the git tree of this folder, or "-" unless it is the top of a clean checkout. A
@@ -277,7 +275,7 @@ while :; do
   if [ -z "$place" ]; then write_ticket || { ticket=""; cannot; }; place=1; tickets="$ticket"; fi
   count="$(printf '%s\n' "$tickets" | grep -c .)"
   pid=""; why=""; high=0
-  if load_high; then high=1; : > "$QUEUE/.load-$ticket"; elif [ -n "$MAXLOAD" ]; then rm -f "$QUEUE/.load-$ticket"; fi
+  if load_high; then high=1; echo "$MAXLOAD" > "$QUEUE/.load-$ticket"; elif [ -n "$MAXLOAD" ]; then rm -f "$QUEUE/.load-$ticket"; fi
   if [ "$place" -eq 1 ] && [ ! -e "$LOCK" ] && [ "$high" -eq 1 ]; then
     why="load"
   elif [ "$place" -eq 1 ] && [ "$high" -eq 0 ] && mkdir "$LOCK" 2>/dev/null; then

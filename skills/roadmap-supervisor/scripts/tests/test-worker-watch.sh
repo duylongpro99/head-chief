@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for worker-watch.sh with a stub herdr, a stub process list, sample transcripts and a
 # temporary supervisor folder. No model, no real Herdr, no real ~/.claude.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 WW="$HERE/../worker-watch.sh"
@@ -11,6 +11,7 @@ mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/herdr" <<'STUB'
 #!/usr/bin/env bash
 case "$1 $2" in
+  "notification show") echo "$*" >> "$CASE/told"; exit 0 ;;
   "agent list") [ ! -e "$CASE/herdr-down" ] || exit 1; cat "$CASE/agents.json" ;;
   *) exit 1 ;;
 esac
@@ -169,6 +170,35 @@ new_case rows
 printf '| m-envoy | W:p8 | r | codex | /r/.envoy/runs/x | running | |\n| old | W:p7 | r | o | b | stopped | |\n| broken row | no pane | r | o | b | running | |\n' >> "$D/sessions.md"
 sed -i.bak 's/| running (/| running, operator-led (/' "$D/sessions.md"; check; a="$OUT"; report 605; check
 if printf '%s' "$a" | grep -q 'unreadable ' && ! printf '%s' "$a" | grep -qE '(ended|report) cook' && has 'report cook'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "during a usage limit watch tells the operator once and holds every event until after the reset"
+new_case hold; printf '| gone1 | W:p9 | running |\n' >> "$D/sessions.md"
+clock() { LC_ALL=C TZ=Asia/Saigon date -r "$1" '+%I:%M%p' 2>/dev/null || LC_ALL=C TZ=Asia/Saigon date -d "@$1" '+%I:%M%p'; }
+at() { clock $(( $(date +%s) + $1 )) | tr 'APM' 'apm'; }
+turn 1800 rate_limit "limit · resets $(at 600) (Asia/Saigon)"; watch_for 5; a="$RC $(grep -c . "$CASE/told")"; watch_for 3; b="$RC $(grep -c . "$CASE/told")"
+turn 1800 rate_limit "limit · resets $(at -300) (Asia/Saigon)"; watch_for 8
+if [ "$a$b" = "99 199 1" ] && [ "$RC" -eq 0 ] && has 'usage-limit cook' && has 'try again now' && has 'gone gone1'; then ok "$name"; else fail "$name" "$a / $b / $RC $OUT"; fi
+
+t "a usage limit without a readable time is tried again after a fixed wait"
+new_case norst; turn 60 rate_limit "limit reached"; watch_for 4; a=$RC; export WORKER_WATCH_RETRY_SECONDS=30; watch_for 8; unset WORKER_WATCH_RETRY_SECONDS
+if [ "$a" -eq 99 ] && [ "$RC" -eq 0 ] && has 'reset time not found; try again now'; then ok "$name"; else fail "$name" "$a $RC $OUT"; fi
+
+t "a session that answers after the cut ends the holding"
+new_case other; printf '| two | W:p3 | running |\n| gone1 | W:p9 | running |\n' >> "$D/sessions.md"
+turn 600 rate_limit "limit · resets $(at 3600) (Asia/Saigon)"
+printf '{"type":"assistant","timestamp":"%s","message":{"content":[]}}\n' "$(utc 20)" > "$WORKER_WATCH_CLAUDE_DIR/projects/-p/sid-two.jsonl"
+printf '{"result":{"agents":[{"pane_id":"W:p2","agent_status":"idle","agent_session":{"value":"sid-cook"}},{"pane_id":"W:p3","agent_status":"working","agent_session":{"value":"sid-two"}}]}}' > "$CASE/agents.json"; watch_for 8
+if [ "$RC" -eq 0 ] && has 'gone gone1' && ! has 'usage-limit'; then ok "$name"; else fail "$name" "$RC $OUT"; fi
+
+t "the last turn is found behind a long tail of other entries"
+new_case tail; turn 600 server_error x; awk 'BEGIN { for (i = 0; i < 3000; i++) printf "{\"type\":\"attachment\",\"x\":\"%0400d\"}\n", i }' >> "$(T)"; check
+if has 'api-cut cook'; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "a Status line with Markdown or a remark counts, the template line does not"
+new_case md; bad=""
+for l in '**Status:** DONE' '`Status: DONE`' 'Status: DONE (all merged)' '- **Status: BLOCKED**' 'Status: DONE_WITH_CONCERNS — two notes'; do printf 'x\n%s\n' "$l" > "$D/reports/cook.txt"; old 605 "$D/reports/cook.txt"; check; has 'report cook' || bad="$bad [$l]"; done
+for l in 'Status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT' 'Status: DONELY' 'Status: pending'; do printf 'x\n%s\n' "$l" > "$D/reports/cook.txt"; old 605 "$D/reports/cook.txt"; check; ! has 'report cook' || bad="$bad not:[$l]"; done
+if [ -z "$bad" ]; then ok "$name"; else fail "$name" "$bad"; fi
 
 t "a running row it cannot read is an event, not a silent skip"
 new_case unread; agent working; printf '| M4 cook | W:p2 | running |\n| nopane | - | running |\n' > "$D/sessions.md"; check

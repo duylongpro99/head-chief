@@ -140,6 +140,10 @@ new_repo deny; mkdir -p "$D/briefs"; merge_branch m1 web/x.ts 'x'; bad=""
 scope() { printf -- '- Write scope: %s\n' "$1" > "$D/briefs/b.md"; run "$CHECK" accept "$D" M1 "$SHA" --merge --no-tests --brief "$D/briefs/b.md"; [ "$RC" = "$2" ] || bad="$bad [$1]"; }
 scope '`web/`, src/' 0; scope '`src/`. Do NOT touch: `web/`.' 1; scope "\`src/\`. Don't touch \`web/\`." 1; scope 'everything under src/; never edit web/ or docs/*' 1
 scope 'src/ only (not web/x.ts, read-only)' 1; scope 'web/. Do not touch: web/x.ts' 1; scope 'web/x.ts. Do not touch: other files in web/' 0
+own() { printf -- "- Write scope: %s\n$2\n" "$1" > "$D/briefs/b.md"; run "$CHECK" accept "$D" M1 "$SHA" --merge --no-tests --brief "$D/briefs/b.md" ${4:+--scope "$4"}; [ "$RC" = "$3" ] || bad="$bad [$1 / $2]"; }
+own '`web/`.' '- **Do not touch:** `web/x.ts`, main.' 1; own '`web/`.' '- Do not touch: src/, main.' 0; own '`web/`.' '- Do not touch:\n  - src/\n  - web/x.ts' 1
+for w in 'Không đụng' 'Avoid' 'Keep out of' 'No changes in' 'Hands off' 'Kindly skip'; do own "\`web/\`. $w \`web/x.ts\`." '' 1; done
+own 'docs/x.md (not yet created), `web/`' '' 1; own 'docs/x.md (not yet created), `web/`' '' 0 web/; own '`web/`. Không đụng `web/x.ts`.' '' 1 web/
 merge_branch m2 Makefile 'all:'; SHA="$(g rev-parse HEAD)"; echo "$(g rev-parse HEAD^1)" > "$D/.check/verified-head"
 scope 'the `Makefile`' 0; scope 'the Makefile' 1
 if [ -z "$bad" ]; then ok "$name"; else fail "$name" "wrong:$bad

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for overnight.sh with stub caffeinate, pmset, ioreg and uname. No model; the real
 # machine is never kept awake.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 OV="$HERE/../overnight.sh"
 ROOT="$(mktemp -d "${TMPDIR:-/tmp}/overnight-test.XXXXXX")"; ROOT="$(cd "$ROOT" && pwd -P)"
@@ -12,7 +12,7 @@ printf '#!/usr/bin/env bash\necho "Now drawing from '"'"'$(cat "$STUB/power")'"'
 printf '#!/usr/bin/env bash\necho "      \\"AppleClamshellState\\" = No"\n' > "$ROOT/bin/ioreg"
 printf '#!/usr/bin/env bash\ncat "$STUB/os"\n' > "$ROOT/bin/uname"
 chmod +x "$ROOT/bin/"*; export PATH="$ROOT/bin:$PATH"
-echo "AC Power" > "$ROOT/power"; echo Darwin > "$ROOT/os"
+echo "AC Power" > "$ROOT/power"; : > "$ROOT/caffeinate.log"; echo Darwin > "$ROOT/os"
 trap 'pkill -f "$ROOT/bin/caffeinate" 2>/dev/null; rm -rf "$ROOT"' EXIT
 
 pass=0; total=0

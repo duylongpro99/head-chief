@@ -104,8 +104,8 @@
 #     the same session, an adopted commit, or a --running commit of a session that has not reported yet;
 #   - every file changed by <sha> and the --also commits is inside the scope and outside <dir>.
 #     The scope is every --scope, and with --brief (a file in <dir>) the paths its "Write scope:"
-#     names, up to the first negative word; a path after it ("Do not touch: ...") is a FAIL
-#     unless a longer entry allows it. Words that are not paths are left out;
+#     names in its first sentence; a path after "Do not touch:" is a FAIL unless a longer entry
+#     allows it, and one named in any other way is a FAIL until --scope repeats it. Words that are not paths are left out;
 #   - the main checkout has no modified path beyond the baseline, <dir> and the --allow-dirty
 #     paths (report paths, the write scope of a session still running on main). An untracked
 #     path is a FAIL only in the scope or where this session committed; elsewhere it is a WARN;
@@ -133,7 +133,7 @@
 # accepted: prints <dir>/accepted.tsv (item, commit, time, tests|reused|no-tests).
 # archive-decisions: moves the entries of "## Decisions" in state.md that are more than 3 days old
 #   to <dir>/state-archive.md, unchanged and in order. It keeps an entry without a date, one that
-#   names a delegation or its scope, one marked [keep], an idea or a D<n> or A<n> still open, and
+#   names a delegation or its scope, a rule or a decision of the operator, one marked [keep], an idea or a D<n> or A<n> still open, and
 #   one that names an item not done yet: the item's own ID or label (M1, billing-p03, Phase 2),
 #   or a part of it (M1-p04) that accepted.tsv does not have. The old
 #   state.md stays as state.md.bak. An entry already in the archive is not added again. --dry-run
@@ -751,7 +751,7 @@ resume_body() {
   echo "supervisor-check: resume $DIR"
   # The timezone is written in Config ("timezone: Asia/Saigon"); without one, the machine's.
   [ ! -f "$DIR/state.md" ] || config="$(awk '/^## / { on = ($0 ~ /^## Config/) } on' "$DIR/state.md")"
-  RS_TZ="$(printf '%s\n' "$config" | grep -i 'timezone' | grep -oE '[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+' | head -n 1)"
+  RS_TZ="$(printf '%s\n' "$config" | grep -i 'timezone' | sed 's/.*[Tt][Ii][Mm][Ee][Zz][Oo][Nn][Ee]//' | grep -oE '[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+' | head -n 1)"
   [ -z "$RS_TZ" ] || [ ! -d /usr/share/zoneinfo ] || [ -e "/usr/share/zoneinfo/$RS_TZ" ] || RS_TZ=""
   RS_CLOCK="now: $(at "$RS_NOW" "$RS_TZ")${RS_TZ:+ ($RS_TZ)}; copy this time into state.md and sessions.md, never guess one"
   echo "$RS_CLOCK"
@@ -1034,21 +1034,62 @@ reusable_run() {
     "$(dirname "${HEAVY_RUN_LOCK:-${XDG_STATE_HOME:-$HOME/.local/state}/roadmap-supervisor/heavy-run.lock}")/runs.tsv" 2>/dev/null
 }
 
-# brief_scope <file>: one "+<path or glob>" per path its "Write scope:" allows and one "-<path>"
-# per path named after the first negative word (do not touch, never, not, except). A name
-# without a slash or an extension counts only in backticks: other words are prose.
+# brief_scope <file>: what a brief says about paths, one per line. "+<path>": the first sentence
+# after "Write scope:", up to a word such as not or except. "-<path>": the first sentence after
+# "Do not touch", there or in a bullet of its own. "?<path>": named in any other way in those
+# places; the script does not guess whether it is allowed. A name without a slash or an
+# extension counts only in backticks: other words are prose.
 brief_scope() {
-  awk '
-    !on && match($0, /Write scope:/) { on = 1; $0 = substr($0, RSTART + RLENGTH); first = 1 }
-    on { if (!first && ($0 ~ /^[ \t]*[-*] / || $0 ~ /^[ \t]*$/)) exit
-         first = 0; printf "%s ", $0 }' "$1" \
-    | sed -e 's#`\([^`/ ]*\)`# ./\1 #g' | tr ' \t,;()`"' '\n' | awk '
-        BEGIN { sign = "+" }
-        { w = tolower($0); gsub(/[^a-z]/, "", w) }
-        w ~ /^(not|dont|never|except|excluding|without|nor)$/ { sign = "-"; next }
-        $0 != "" { print sign $0 }' \
-    | sed -e "s#^\([+-]\)$REPO/#\1#" -e 's/[.:]*$//' | grep -E '/|\*|\.[A-Za-z0-9]+$' \
-    | sed -e 's#^\([+-]\)\./#\1#' | grep -vE '^.(/|[*./]*$)|\.\.|<|>' | sort -u
+  python3 -I - "$1" "$REPO" <<'PY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+repo = sys.argv[2] + "/"
+LABEL = re.compile(r"\b(?:do not|don['’]t|never) touch\b\W*?:?", re.I)
+TURN = re.compile(r"(?<!\w)(?:not|no|don['’]t|never|except|excluding|without|nor|avoid|nothing|outside|leave|keep|off|other than|không|trừ|ngoài|cấm|đừng|tránh)(?!\w)", re.I)
+
+def block(i, start):
+    """The text from there to the end of its bullet; deeper bullets belong to it."""
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    out = [lines[i][start:]]
+    for l in lines[i + 1:]:
+        if not l.strip() or l.startswith("#") or (re.match(r"\s*[-*] ", l) and len(l) - len(l.lstrip()) <= indent): break
+        out.append(re.sub(r"^\s*[-*] ", ", ", l))
+    return " ".join(out), i + len(out)
+
+def paths(text):
+    text = re.sub(r"`([^`/ ]*)`", r" ./\1 ", text)
+    for w in re.split(r"[\s,;()`\"]+", text):
+        w = re.sub(r"[.:]*$", "", w)
+        if w.startswith(repo): w = w[len(repo):]
+        if not re.search(r"/|\*|\.[A-Za-z0-9]+$", w) or w in ("e.g", "i.e"): continue
+        if w.startswith("./"): w = w[2:]
+        if not re.fullmatch(r"/.*|[*./:]*", w) and not re.search(r"\.\.|<|>", w): yield w
+
+found = {"+": set(), "-": set(), "?": set()}
+def read(text, sign):
+    first, _, rest = (re.split(r"(?<!e\.g)(?<!i\.e)(?<!etc)(\.)(?=[*\s]|$)", text, maxsplit=1) + ["", ""])[:3]
+    turn = TURN.search(first)
+    if turn: first, rest = first[:turn.start()], first[turn.end():] + " " + rest
+    found[sign].update(paths(first)); found["?"].update(paths(rest))
+
+i, seen = 0, False
+while i < len(lines):
+    scope = None if seen else re.search(r"Write scope:", lines[i])
+    label = re.match(r"[\s>*-]*" + LABEL.pattern, lines[i], re.I)
+    if scope:
+        seen = True
+        text, i = block(i, scope.end())
+        first, *denied = LABEL.split(text)
+        read(first, "+")
+        for part in denied: read(part, "-")
+    elif label:
+        text, i = block(i, label.end())
+        read(text, "-")
+    else: i += 1
+found["?"] -= found["+"] | found["-"]
+for sign, names in found.items():
+    for n in sorted(names): print(sign + n)
+PY
 }
 
 # longest <path> <pattern>...: the length of the longest pattern that matches, 0 without one.
@@ -1219,12 +1260,14 @@ cmd_accept() {
     changed+="$(files_of "$c")"$'\n'
   done
   changed="$(printf '%s' "$changed" | sed '/^$/d' | sort -u)"
-  local deny=()
+  local deny=() unclear=() given=(${scope[@]+"${scope[@]}"})
   if [ -n "$brief" ]; then
     local named; named="$(brief_scope "$brief")"
     while IFS= read -r x; do [ -z "$x" ] || deny+=("$x"); done <<< "$(sed -n 's/^-//p' <<< "$named")"
+    while IFS= read -r x; do [ -z "$x" ] || unclear+=("$x"); done <<< "$(sed -n 's/^?//p' <<< "$named")"
     named="$(sed -n 's/^+//p' <<< "$named")"
     [ "${#deny[@]}" -eq 0 ] || echo "scope: the brief forbids: ${deny[*]}"
+    [ "${#unclear[@]}" -eq 0 ] || echo "scope: the brief also names, and this script cannot tell whether it allows: ${unclear[*]}"
     if [ -n "$named" ]; then
       echo "scope: from the brief: $(printf '%s' "$named" | tr '\n' ' ')"
       [ "${#scope[@]}" -eq 0 ] || echo "WARN  --scope ${scope[*]} goes beyond the brief: that needs a decision recorded in state.md"
@@ -1240,7 +1283,9 @@ cmd_accept() {
       elif ! matches "$f" "${scope[@]}"; then outside=1; bad "changed a file outside the write scope: $f"
       # The narrower entry wins: src/ allowed and src/auth/ forbidden, or the other way round.
       elif [ "${#deny[@]}" -gt 0 ] && matches "$f" "${deny[@]}" && [ "$(longest "$f" "${deny[@]}")" -ge "$(longest "$f" "${scope[@]}")" ]; then
-        outside=1; bad "changed a file the brief forbids: $f"; fi
+        outside=1; bad "changed a file the brief forbids: $f"
+      elif [ "${#unclear[@]}" -gt 0 ] && matches "$f" "${unclear[@]}" && [ "$(longest "$f" "${unclear[@]}")" -gt "$(longest "$f" ${given[@]+"${given[@]}"})" ]; then
+        outside=1; bad "the brief names this place outside its plain lists: $f; read the brief, and only if it allows the file pass --scope with the same path"; fi
     done <<< "$changed"
     [ "$outside" -eq 1 ] || good "$(printf '%s\n' "$changed" | grep -c . || true) changed file(s), all inside the write scope"
   fi
@@ -1403,24 +1448,31 @@ if start is None:
 end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
 
 # Items not done: the ID or label that starts each row of the Items table, unless its status
-# column says done. Without a status column every row counts as open.
-open_ids, in_items, col = set(), False, None
-for l in lines:
+# column says done. Without a status column every row counts as open, and so does a bullet.
+open_ids, in_items, col, rows = set(), False, None, 0
+for i, l in enumerate(lines):
     if l.startswith("## "):
         in_items, col = l.startswith("## Items"), None
+    elif in_items and re.match(r"[-*] \S*\d", l):
+        open_ids.add(re.match(r"[-*] \W*([\w.-]*\w)", l).group(1))
     elif in_items and l.startswith("|"):
         cells = [c.strip().strip("*`~ ") for c in l.strip().strip("|").split("|")]
-        if col is None:
+        # A line above |---| is a header: a second table may have other columns.
+        if col is None or (i + 1 < len(lines) and re.fullmatch(r"\|[-:| ]+\|?\s*", lines[i + 1])):
             col = next((i for i, c in enumerate(cells) if re.match(r"(status|trạng thái)\b", c, re.I)), -1)
             continue
         if not cells[0] or re.fullmatch(r"[-: ]+", cells[0]):
             continue
+        rows += 1
         # "M1 MVP", "billing-p03": the first word; "Phase 2: API": both; "Login page": all of it.
         m = re.match(r"\S*\d[\w.-]*(?=$|[\s:(,])|\S+ \d[\w.]*|[^:(]+", cells[0])
         ident = m.group(0).strip().rstrip(".:") if m else cells[0]
         status = cells[col] if 0 <= col < len(cells) else ""
         if not (re.match(r"(done|xong|hoàn thành|cancelled)\b", status, re.I) or re.search(re.escape(ident) + r" DONE\b", status)):
             open_ids.add(ident)
+if not rows:
+    print("supervisor-check: no item can be read from a table under \"## Items\" in state.md, so nothing is archived: whether a decision is still needed cannot be told")
+    sys.exit(0)
 try:
     accepted = {l.split("\t")[0] for l in open(os.path.join(d, "accepted.tsv"), encoding="utf-8")}
 except OSError:
@@ -1459,6 +1511,13 @@ def still_open(entry):
     # A part named alone ("p24 verified") is finished only when some item's part of that name is.
     return any(not any(a.endswith("-" + p) for a in accepted) for p in re.findall(r"(?<![\w-])p\d+\b", entry))
 
+# What the operator decided stays: the script cannot tell a one-time answer from a policy that
+# only mentions a finished item. A standing rule stays whoever wrote it.
+OPERATOR = re.compile(r"[-*] \W*\d{4}-\d\d-\d\d(?: \d\d:\d\d)?\W*operator\b", re.I)
+RULE = re.compile(r"from now|from then on|from here on|\brules?\b|\b(?:future|later|every|all|each|any) (?:\w+ )?(?:briefs?|sessions?|workers?|cooks?|reviews?|phases?|items?|milestones?|runs?)\b|\balways\b|\bnever\b|từ nay|từ giờ|quy tắc|luôn", re.I)
+def standing(entry):
+    return bool(RULE.search(entry) or OPERATOR.match(entry))
+
 DELEGATED = re.compile(r"\[keep\]|delegat|scope:|\bcovers\b|authori[sz]|ủy quyền|uỷ quyền", re.I)
 limit = datetime.date.today() - datetime.timedelta(days=3)
 entries, head = [], []
@@ -1479,7 +1538,7 @@ for e in entries:
         old = bool(m) and datetime.date(*map(int, m.groups())) < limit
     except ValueError:
         old = False
-    (move if old and not DELEGATED.search(whole) and not still_open(whole) else keep).append(whole)
+    (move if old and not DELEGATED.search(whole) and not still_open(whole) and not standing(whole) else keep).append(whole)
 
 size = len(text.encode())
 moved = sum(len(e.encode()) for e in move)

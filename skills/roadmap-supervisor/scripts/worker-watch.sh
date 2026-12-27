@@ -21,7 +21,12 @@
 #   waiting-long  the turn ended while a background command or agent still runs, 45 minutes ago
 #   blocked       Herdr says the session sits at an interactive prompt
 #   api-cut       the turn was cut by a server or connection error (the machine slept, say)
-#   usage-limit   the turn was cut by a usage limit; the detail says when it resets
+#   usage-limit   the turn was cut by a usage limit. The supervisor most likely shares the
+#                 account, so a wake-up now would be cut too: watch sends the operator a Herdr
+#                 notification, holds every event back, and reports 2 minutes after the reset
+#                 time, or 30 minutes after the cut when that time cannot be read. A turn of any
+#                 watched session that succeeds after the cut ends the holding. check reports
+#                 it at once.
 #   gone          the pane or its agent is no longer there
 #   unreadable    a running row has no pane ID or a name with a space or a slash: not watched
 #   slept         the clock jumped by more than 90 seconds between two rounds
@@ -38,7 +43,7 @@
 # A source that cannot be read gives no event and a warning; the loop's fallback wake-up is
 # the safety net. State is in <dir>/.worker-watch/. When started under a Claude Code process,
 # watch exits with "worker-watch: owner gone" once that process is gone.
-# Thresholds in seconds: WORKER_WATCH_{ENDED,WAITING,GONE,SLEPT,LOCK}_SECONDS.
+# Thresholds in seconds: WORKER_WATCH_{ENDED,WAITING,GONE,SLEPT,LOCK,RETRY}_SECONDS.
 set -uo pipefail
 
 die() { echo "worker-watch: $*" >&2; exit 1; }
@@ -83,13 +88,13 @@ find_owner() {
 # Exit 4: herdr agent list failed. Never prints text of a transcript or a report.
 scan() {
   python3 -I - "$1" "$DIR" "$HERE/heavy-run.sh" <<'PY'
-import calendar, glob, json, os, re, subprocess, sys, time, zlib
+import calendar, datetime, glob, json, os, re, subprocess, sys, time, zlib
 mode, d, heavy = sys.argv[1:4]
 env = os.environ.get
 def limit(name, default):
     try: return int(env("WORKER_WATCH_%s_SECONDS" % name, "") or default)
     except ValueError: return default
-ENDED, WAITING, GONE, LOCK = limit("ENDED", 120), limit("WAITING", 2700), limit("GONE", 30), limit("LOCK", 3600)
+ENDED, WAITING, GONE, LOCK, RETRY = limit("ENDED", 120), limit("WAITING", 2700), limit("GONE", 30), limit("LOCK", 3600), limit("RETRY", 1800)
 claude = env("WORKER_WATCH_CLAUDE_DIR") or env("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 state, now = os.path.join(d, ".worker-watch"), time.time()
 def warn(s): print("worker-watch: " + s, file=sys.stderr)
@@ -159,27 +164,51 @@ def config_zone():
     except OSError: return None
     m = re.search(r"^## Config.*?(?=^## |\Z)", text, re.M | re.S)
     for l in (m.group(0) if m else text).splitlines():
-        z = re.search(r"[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+", l) if "timezone" in l.lower() else None
+        z = re.search(r"timezone.*?([A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+)", l, re.I)
+        z = re.search(r"[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+", z.group(0)[8:]) if z else None
         if z: return z.group(0) if os.path.exists("/usr/share/zoneinfo/" + z.group(0)) else None
 zone = config_zone()
-def row_time(text):
+def in_zone(zone, f):
     before = env("TZ")
+    if zone and not os.path.exists("/usr/share/zoneinfo/" + zone): zone = None
     if zone: os.environ["TZ"] = zone; time.tzset()
-    try: return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M"))
+    try: return f()
     finally:
         if zone:
             if before is None: del os.environ["TZ"]
             else: os.environ["TZ"] = before
             time.tzset()
 
+def row_time(text): return in_zone(zone, lambda: time.mktime(time.strptime(text, "%Y-%m-%d %H:%M")))
+def reset_time(text, cut):
+    """When "6:50pm (Asia/Saigon)" or "Dec 28, 9am" comes after the cut, or None."""
+    m = re.match(r"(?:([A-Z][a-z]{2})[a-z]* (\d{1,2})(?:,| at)? *)?(\d{1,2})(?::(\d\d))? ?([ap])m(?: *\((.*)\))?", text)
+    if not m: return None
+    def find():
+        base = datetime.datetime.fromtimestamp(cut)
+        at = base.replace(hour=int(m.group(3)) % 12 + (12 if m.group(5) == "p" else 0), minute=int(m.group(4) or 0), second=0)
+        if m.group(1):
+            at = at.replace(day=1).replace(month=time.strptime(m.group(1), "%b").tm_mon).replace(day=int(m.group(2)))
+            if at < base - datetime.timedelta(days=2): at = at.replace(year=at.year + 1)
+        elif at < base - datetime.timedelta(minutes=10): at += datetime.timedelta(days=1)
+        return at.timestamp()
+    try: return in_zone(m.group(6), find)
+    except ValueError: return None
+
 def transcript(sid):
-    """(time of the last turn entry, error kind, reset text, background agents), or None."""
+    """last_turn, reading further back while the end holds no turn entry (after a compaction, say)."""
+    for size in (200000, 1000000, 4000000, 16000000):
+        t = last_turn(sid, size)
+        if t: return t
+    return None
+def last_turn(sid, most):
+    """(time of the last turn entry, error kind, reset text, background agents, is it an answer), or None."""
     if not re.fullmatch(r"[A-Za-z0-9-]+", sid or ""): return None
     files = glob.glob(os.path.join(claude, "projects", "*", sid + ".jsonl"))
     if not files: return None
     try:
         with open(max(files, key=lambda p: mtime(p) or 0), "rb") as f:
-            size = f.seek(0, 2); f.seek(max(0, size - 200000)); tail = f.read().decode(errors="replace").splitlines()
+            size = f.seek(0, 2); f.seek(max(0, size - most)); tail = f.read().decode(errors="replace").splitlines()
     except OSError: return None
     pending = 0
     for l in reversed(tail):
@@ -195,7 +224,7 @@ def transcript(sid):
             kind = re.sub(r"[^a-z_]", "", str(e.get("error") or "unknown"))
             r = re.search(r"resets ([A-Za-z0-9:, ]{1,40}(\([A-Za-z_/+-]{1,40}\))?)", json.dumps(e.get("message"), ensure_ascii=False))
             reset = r.group(1).strip() if r else ""
-        return at, kind, reset, pending
+        return at, kind, reset, pending, e.get("type") == "assistant" and not kind
     return None
 
 def background(sid, pane, agents_pending):
@@ -212,13 +241,15 @@ def background(sid, pane, agents_pending):
     if not procs: return None
     return any(len(p) == 3 and p[1] == str(pid) and "shell-snapshots" in p[2] for p in procs)
 
-STATUS = re.compile(r"^Status: (DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT)\s*$", re.M)
+# Also "**Status:** DONE" and "Status: DONE (all merged)"; never the template line with all four words.
+STATUS = re.compile(r"^[\s>*_`-]*Status:[*_`\s]*(DONE|DONE_WITH_CONCERNS|BLOCKED|NEEDS_CONTEXT)\b[*_`.]*(\s*[(—–:,;-][^|]*)?\s*$", re.M)
 def valid_report(p):
     try:
         with open(p, errors="replace") as f: text = [l for l in f.read().splitlines() if l.strip()]
     except OSError: return False
     return bool(STATUS.search("\n".join(text[-6:])))
 
+limited, due, answers = [], False, []
 for name, pane, line in rows:
     led = "operator-led" in line
     a = agents.get(pane)
@@ -229,16 +260,17 @@ for name, pane, line in rows:
     if status == "blocked":
         if not led: emit("blocked", name, pane, a.get("state_change_seq", "-"))
         continue
+    sid = (a.get("agent_session") or {}).get("value")
+    last = transcript(sid)
+    if last and last[4]: answers.append(last[0])
     if status == "working": continue
     sent = [t for t in [mtime(os.path.join(state, "ack", name))] if t]
     for t in re.findall(r"dispatch(?:ed| resent) (\d{4}-\d\d-\d\d \d\d:\d\d)", line):
         try: sent.append(row_time(t))
         except ValueError: pass
     sent = max(sent) if sent else (mtime(os.path.join(d, "briefs", name + ".md")) or 0)
-    sid = (a.get("agent_session") or {}).get("value")
-    t = transcript(sid)
-    end, kind, reset, pending = t or (None, "", "", 0)
-    if t is None: warn("no readable transcript for %s (%s)" % (name, pane))
+    end, kind, reset, pending = last[:4] if last else (None, "", "", 0)
+    if last is None: warn("no readable transcript for %s (%s)" % (name, pane))
     stamp = end if end is not None else a.get("state_change_seq", "-")
 
     path = os.path.join(d, "reports", name + ".txt")
@@ -251,7 +283,13 @@ for name, pane, line in rows:
     if led: continue
     if kind in ("server_error", "rate_limit"):
         if kind == "server_error": emit("api-cut", name, pane, stamp)
-        else: emit("usage-limit", name, pane, stamp, "resets " + reset if reset else "reset time not found")
+        else:
+            at = reset_time(reset, end)
+            over = now >= (at + 120 if at else end + RETRY)
+            said = "resets " + reset if reset else "reset time not found"
+            if over: due = True; said += "; try again now"
+            else: limited.append((name, end, reset))
+            if over or mode == "check": emit("usage-limit", name, pane, stamp, said)
         continue
     if late:
         if held(name, "late", stamp, end) >= WAITING: emit("ended", name, pane, stamp, "its report file was saved after the turn ended")
@@ -265,6 +303,17 @@ for name, pane, line in rows:
         emit("ended", name, pane, stamp, why)
 
 if mode == "watch":
+    told = os.path.join(state, "limits-told")
+    try:
+        with open(told) as f: before = f.read().split("\n")
+    except OSError: before = []
+    for name, end, reset in limited:
+        key = "%s %d" % (reset, reset_time(reset, end) or end)
+        if key in before: continue
+        run("herdr", "notification", "show", "Hết hạn mức Claude", "--body", "%s đã dừng. Mở lại: %s. Nếu bạn mở lại sớm hơn, gõ continue trong pane của phiên giám sát." % (name, reset or "không rõ giờ"), "--sound", "request")
+        before.append(key)
+        with open(told, "w") as f: f.write("\n".join(before[-50:]))
+    if not due and any(not any(t > end for t in answers) for _, end, _ in limited): print("hold")
     tmp = os.path.join(state, "cond.json.tmp")
     with open(tmp, "w") as f: json.dump(cond, f)
     os.replace(tmp, os.path.join(state, "cond.json"))
@@ -285,7 +334,7 @@ todo() {
       waiting-long) echo "  waiting-long: look whether its background command hangs; do not rerun it." ;;
       blocked) echo "  blocked: read the pane; an approval or question goes to the operator, not to you." ;;
       api-cut) echo "  api-cut: run resume; with no (HIGH) or restart line, send \`continue\` once." ;;
-      usage-limit) echo "  usage-limit: send nothing before the reset time; schedule the wake-up for it." ;;
+      usage-limit) echo "  usage-limit: \"try again now\": send \`continue\` once. Otherwise send nothing before the reset time." ;;
       gone) echo "  gone: follow \"Gone, or cannot continue\"." ;;
       unreadable) echo "  unreadable: fix that row of sessions.md: the exact session name first, and its pane ID." ;;
       slept) echo "  slept: run resume; it names the sessions whose turn was cut." ;;
@@ -337,6 +386,8 @@ cmd_watch() {
     events="$(printf '%s\n' "$out" | awk -F'\t' 'NF >= 6 && $6 == 0')"
     [ -z "$extra" ] || events="$extra${events:+
 $events}"
+    # A usage limit is on: nothing is lost, every event still holds when it ends.
+    [ "$(tail -n 1 <<< "$out")" != hold ] || events=""
     if [ "$fails" -ge 4 ]; then
       [ "$rc" -eq 4 ] || die "the scan failed $fails times (exit $rc): $(tail -n 1 "$STATE/warnings")"
       events="$(printf 'herdr-down\t-\t-\t%s\therdr agent list failed %s times\t0' "$now" "$fails")${events:+

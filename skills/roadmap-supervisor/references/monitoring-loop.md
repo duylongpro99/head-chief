@@ -20,7 +20,7 @@ Store this text in the Config part of `state.md`. Each wake-up passes it back un
 |---|---|---|
 | Sessions working and `worker-watch.sh status <dir>` says `on`: its exit wakes you | 3600 | "fallback while M4-cook works" |
 | Sessions working, but the worker watcher cannot run (it dies at once, or no `python3`) | 1200–1800 | "no watcher; checking M4-cook by hand" |
-| A session waits for a usage limit to reset at a known time | until 2 minutes after it, at most 3600 | "limit of M4-cook resets 18:50" |
+| A session waits for a usage limit to reset at a known time and no worker watcher runs (a running one reports after the reset) | until 2 minutes after it, at most 3600 | "limit of M4-cook resets 18:50" |
 | No session running and an item is `waiting on operator merge (A<n>)`: GitHub wakes nobody | 3600 | "PR 12 of M4 waits for its merge" |
 | Watching an external job with a known finish estimate | 540–900 | "task 4 of round 2 started 21:52; report ~22:05" |
 | A next step is ready but held back by a `(HIGH)` load line | 300–600 | "load HIGH; opening M3-cook waits" |
@@ -90,7 +90,7 @@ leave unhandled is not repeated, but `resume` still shows it.
 | `waiting-long` | Read the pane. When its background command still makes progress, write "waiting on <what> until <time>" in the row. When it hangs, tell the session what you saw and ask it to stop that command; do not rerun it for it. |
 | `blocked` | Wake-up step 4: an approval or question goes to the operator (`A<n>` or `D<n>`), with the pane named. |
 | `api-cut` | Run `supervisor-check.sh resume <dir>`; without a `(HIGH)` or restart line, send `herdr agent prompt <pane> "continue"` once. When it is cut again at once, wait for the next wake-up. |
-| `usage-limit` | Send nothing until the time in the event. Schedule a wake-up for it, then send `continue` once. |
+| `usage-limit` | The watcher reports it once the limit should be over ("try again now"): send `continue` once to each session it stopped. When `resume` shows it before that, send nothing and keep the watcher running; it has told the operator, and holds the other events back because your own turn would be cut too. |
 | `gone` | "Gone, or cannot continue" below. |
 | `slept` | Run `supervisor-check.sh resume <dir>`: it says how long and which turns were cut. Then as `api-cut` for each. |
 | `lock-long` | Find what the PID runs and which session started it. Yours: ask that session. Another supervisor's or the operator's: tell the operator, stop nothing. |
@@ -126,7 +126,8 @@ Every wake-up reads your whole context again.
 - Write a decision, a pane ID and a time into `state.md` or `sessions.md` in the turn it
   happens: after a compaction only the files are left.
 - When `resume` says so, run `supervisor-check.sh archive-decisions <dir>`: old decisions about
-  finished work move to `<dir>/state-archive.md` and still hold. Before you ask the operator
+  finished work move to `<dir>/state-archive.md` and still hold; rules and the operator's
+  decisions stay. Before you ask the operator
   something that may have been settled, `grep` that file and the ledger archive.
 
 ## Sessions that do not report

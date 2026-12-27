@@ -115,6 +115,10 @@ t "resume reads Loop: Paused in any case, and prints the time in the Config time
 calm loopcase; printf '# State\n## Config\n- session dir: /x\n- heavy-run.sh\n- Timezone: Asia/Tokyo\n- Loop: Paused 2026-12-01\n' > "$D/state.md"; run "$CHECK" resume "$D"
 if has 'loop: paused' && has 'The loop is paused' && has "now: $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:')" && has '(Asia/Tokyo)'; then ok "$name"; else fail "$name" "$OUT"; fi
 
+t "the timezone is the one after the word, not another pair of names on the line"
+calm tzline; sed -i.bak 's|^- timezone: .*|- Source: Docs/Roadmap; report timezone Asia/Saigon|' "$D/state.md"; run "$CHECK" resume "$D"
+if has '(Asia/Saigon)'; then ok "$name"; else fail "$name" "$OUT"; fi
+
 t "resume works on a run folder from before the worker watcher"
 new_repo oldrun; config sup-a running; printf '| cook | W:p2 | running |\n' > "$D/sessions.md"; agent working; run "$CHECK" resume "$D"
 if [ "$RC" -eq 0 ] && has 'worker-watch.sh watch' && [ ! -e "$D/.worker-watch" ]; then ok "$name"; else fail "$name" "$OUT"; fi
@@ -192,6 +196,19 @@ run "$CHECK" archive-decisions "$D"
 if [ "$(grep -c GONE "$D/state-archive.md")" -eq 3 ] && ! grep -q KEEP "$D/state-archive.md" && ! grep -q GONE "$D/state.md" && [ "$(grep -c KEEP "$D/state.md")" -eq 11 ]; then ok "$name"; else fail "$name" "$OUT
 $(cat "$D/state-archive.md")"; fi
 rm -f "$D/ledger.path"
+
+t "archive-decisions keeps standing rules and every decision of the operator"
+printf '# State\n## Items\n| Item | Status |\n|---|---|\n| M0 | done |\n| M1 | cooking |\n\n| Status | Item |\n|---|---|\n| done | x |\n## Decisions\n' > "$D/state.md"
+printf -- "- $OLD 10:00 %s\n" 'operator D2: KEEP max 3 sessions' 'operator (chat): KEEP slow. Rule from now: no full test' 'supervisor: KEEP read CI minutes in every later brief' 'supervisor: KEEP từ nay chạy trên CI' \
+  'operator D3: KEEP M0-plan picks the command' 'supervisor: GONE M0 merged' >> "$D/state.md"; rm -f "$D/state-archive.md"
+run "$CHECK" archive-decisions "$D"
+if [ "$(grep -c GONE "$D/state-archive.md")" -eq 1 ] && ! grep -q KEEP "$D/state-archive.md" && [ "$(grep -c KEEP "$D/state.md")" -eq 5 ]; then ok "$name"; else fail "$name" "$OUT
+$(cat "$D/state-archive.md")"; fi
+
+t "archive-decisions moves nothing when it can read no item"
+printf '# State\n## Items\n- M1: cooking\n- M2: not started\n## Decisions\n- %s 10:00 supervisor: M2 waits\n- %s 10:00 supervisor: x\n' "$OLD" "$OLD" > "$D/state.md"; cp "$D/state.md" "$ROOT/before"
+run "$CHECK" archive-decisions "$D"
+if [ "$RC" -eq 0 ] && has 'no item can be read' && cmp -s "$ROOT/before" "$D/state.md"; then ok "$name"; else fail "$name" "$OUT"; fi
 
 t "archive-decisions that cannot write leaves state.md as it was"
 decisions; cp "$D/state.md" "$ROOT/before"; rm -f "$D/state-archive.md"; mkdir "$D/state-archive.md.new"; run "$CHECK" archive-decisions "$D"; rmdir "$D/state-archive.md.new"

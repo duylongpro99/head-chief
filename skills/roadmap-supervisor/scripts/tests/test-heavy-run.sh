@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for heavy-run.sh. Each case has its own lock folder under a temp root. No model.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 HR="$HERE/../heavy-run.sh"
@@ -203,6 +203,16 @@ total=$((total + 1)); new_lock aside; echo 9 > "$ROOT/aside/load"; export HEAVY_
 wait "$p2"; rc=$?; wait "$hr" "$p3"; unset HEAVY_RUN_LOADAVG_FILE
 if [ "$rc" -eq 0 ] && [ "$(tr '\n' ' ' < "$LOG")" = "b a c " ] && [ -z "$(ls -A "$HEAVY_RUN_LOCK.queue" 2>/dev/null)" ]; then ok "$name"
 else fail "$name" "rc=$rc $(cat "$LOG" "$ROOT/aside/err") $(ls -A "$HEAVY_RUN_LOCK.queue")"; fi
+
+name="two waiters with the same --max-load keep their order when the load falls"
+total=$((total + 1)); bad=0; export HEAVY_RUN_LOADAVG_FILE="$ROOT/same/load"
+for _ in 1 2 3 4; do
+  new_lock same; rm -f "$LOG"; echo 20 > "$ROOT/same/load"
+  "$HR" --max-load 8 -c "echo a >> '$LOG'" 2> /dev/null & p1=$!; wait_for 5 queued same 1; sleep 0.5
+  "$HR" --max-load 8 -c "echo b >> '$LOG'" 2> /dev/null & p2=$!; wait_for 5 queued same 2; sleep 0.8
+  echo 1 > "$ROOT/same/load"; wait "$p1" "$p2"; [ "$(tr '\n' ' ' < "$LOG")" = "a b " ] || bad=$((bad + 1))
+done; unset HEAVY_RUN_LOADAVG_FILE
+if [ "$bad" -eq 0 ]; then ok "$name"; else fail "$name" "$bad of 4 in the wrong order"; fi
 
 name="--max-run with a leading zero still limits"
 total=$((total + 1)); new_lock octal; "$HR" --max-run 01 -- sleep 20 > /dev/null 2>&1; rc=$?

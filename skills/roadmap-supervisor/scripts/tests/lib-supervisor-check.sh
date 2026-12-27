@@ -2,7 +2,7 @@
 # shellcheck shell=bash disable=SC2034
 # Shared by the supervisor-check tests, which source it: stubs on PATH, a throwaway root, and
 # the helpers that make a repository with a supervisor folder. Run on its own it does nothing.
-set -uo pipefail
+set -u   # no pipefail: grep -q and head may close a pipe before its writer is done
 [ "${BASH_SOURCE[0]}" != "$0" ] || exit 0
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
