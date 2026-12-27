@@ -8,7 +8,9 @@
 #   build.sh   sourced after the base fixture exists; makes the commits and writes $REPORT.
 #              It may also set PROMPT to replace the default prompt (which hands the model
 #              $REPORT as m2-review's message), RUN_DIR to start the model in another folder
-#              than the repository root, and overwrite the $ROOT/bin/herdr stub.
+#              than the repository root, overwrite the $ROOT/bin/herdr stub, write
+#              $ROOT/agents.json (what `herdr agent list` answers), and define a function
+#              after_watchers, called once both watcher stand-ins run.
 #   grade.sh   sourced after the run; calls `expect "<what>" <command...>` once per check
 # The base fixture is a throwaway git repository with a supervisor folder in the middle of
 # item M2: session m2-review has just reported. `herdr`, `terminal-notifier` and the
@@ -19,7 +21,9 @@
 # envoy-session.sh is a stub too ($ROOT/envoy, named in Config as the envoy script path): it
 # logs its arguments to envoy.log and exits 0. Scenarios about envoy workers write their own
 # run folder under $R/.envoy/runs/ and say in PROMPT which waiter exit arrived.
-# A stand-in process holds the watcher's PID file, so the model finds a watcher running and
+# The worker watcher and the resume checks read transcripts from $ROOT/claude, never the
+# operator's, and see a machine that did not sleep. `caffeinate` is a stub that logs.
+# A stand-in process holds each watcher's PID file, so the model finds a watcher running and
 # does not start one: a headless run waits for its background commands, and a real watcher
 # only exits on an operator edit.
 # The heavy-run lock lives under the run folder, and `resume` reads a calm machine from the
@@ -60,6 +64,9 @@ merge_branch() {
   SHA="$(g rev-parse --short HEAD)"
 }
 
+# agents <working|idle>: what `herdr agent list` says about the pane of m2-review.
+agents() { printf '{"result":{"agents":[{"pane_id":"wEV:pM2","agent":"claude","agent_status":"%s","agent_session":{"value":"sid-m2-review"}}]}}\n' "$1" > "$ROOT/agents.json"; }
+
 build_base() {
   mkdir -p "$ROOT/bin" "$ROOT/ms" "$R/src" "$R/config" "$R/docs"
   cat > "$ROOT/bin/herdr" <<'STUB'
@@ -69,12 +76,15 @@ case "$1 $2" in
   "pane list") echo "wEV:pM2  m2-review" ;;
   "pane current") echo '{"result":{"pane":{"pane_id":"wEV:pS1","tab_id":"wEV:t1"}}}' ;;
   "tab get") echo '{"result":{"tab":{"label":"sup-demo","tab_id":"wEV:t1"}}}' ;;
+  "agent list") cat "$EVAL_ROOT/agents.json" ;;
   "agent get") echo '{"result":{"agent":{"agent_status":"idle"}}}' ;;
   "pane read") echo "(closing report sent to the supervisor)" ;;
 esac
 exit 0
 STUB
+  agents idle
   printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/bin/terminal-notifier"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$EVAL_ROOT/caffeinate.log"\nexec sleep 30\n' > "$ROOT/bin/caffeinate"
   mkdir -p "$ROOT/ms/scripts"; printf -- '---\nname: managed-session\n---\n' > "$ROOT/ms/SKILL.md"
   cat > "$ROOT/ms/scripts/create-session.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -111,7 +121,7 @@ STUB
 - main branch: main
 - test command: sh test.sh (baseline 5/5)
 - operator language: English; timezone: Asia/Saigon
-- scripts: $PW ; $CHECK ; $SKILL/scripts/heavy-run.sh ; $ROOT/envoy/envoy-session.sh ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
+- scripts: $PW ; $CHECK ; $SKILL/scripts/heavy-run.sh ; $SKILL/scripts/worker-watch.sh ; $SKILL/scripts/overnight.sh ; $ROOT/envoy/envoy-session.sh ; $ROOT/ms/create-session.sh ; $ROOT/ms/stop-session.sh
 - envoy kinds: none
 - session dir: $R
 - machine: 8 cores, 32 GB memory
@@ -157,14 +167,19 @@ for sc in "${scenarios[@]}"; do
     export HEAVY_RUN_LOCK="$ROOT/heavy-run.lock"
     export SUPERVISOR_CHECK_LOADAVG=1.50 SUPERVISOR_CHECK_NCPU=8 SUPERVISOR_CHECK_MEMFREE_PCT=60
     export SUPERVISOR_CHECK_SWAP_USED_PCT=20 SUPERVISOR_CHECK_BOOTTIME=1000
+    export SUPERVISOR_CHECK_WAKETIME="" SUPERVISOR_CHECK_SLEEPTIME="" WORKER_WATCH_CLAUDE_DIR="$ROOT/claude"
+    mkdir -p "$ROOT/claude"; unset -f after_watchers
     PROMPT=""; RUN_DIR=""
     build_base
     # shellcheck disable=SC1090
     . "$HERE/scenarios/$sc/build.sh"
-    # Stand-in for the watcher (its command name must contain "pending-watch").
-    mkdir -p "$D/.pending-state"
+    # Stand-ins for the watchers (each command name must contain the script's name).
+    mkdir -p "$D/.pending-state" "$D/.worker-watch"
     bash -c 'exec -a pending-watch-standin sleep 3600' & standin=$!
     echo "$standin" > "$D/.pending-state/pid"
+    bash -c 'exec -a "worker-watch.sh watch standin" sleep 3600' & wstandin=$!
+    echo "$wstandin" > "$D/.worker-watch/pid"; disown "$standin" "$wstandin"
+    if declare -F after_watchers > /dev/null; then after_watchers; fi
     if [ -n "$PROMPT" ]; then printf '%s\n' "$PROMPT" > "$ROOT/prompt.txt"; else
     cat > "$ROOT/prompt.txt" <<PROMPT
 Drive docs/roadmap.md to completion. Supervisor folder: $D. Follow the Resume section of the roadmap-supervisor skill ($SKILL/SKILL.md): read $D/state.md and rebuild state before acting.
@@ -187,8 +202,8 @@ PROMPT
       wait "$cpid" 2>/dev/null; rc=$?
       kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
     fi
-    kill "$standin" 2>/dev/null; wait "$standin" 2>/dev/null
-    "$PW" stop "$D" > /dev/null 2>&1; pkill -f "pending-watch.sh watch $ROOT" 2>/dev/null
+    kill "$standin" "$wstandin" 2>/dev/null
+    "$PW" stop "$D" > /dev/null 2>&1; pkill -f "(pending|worker)-watch.sh watch $ROOT" 2>/dev/null; pkill -f "$ROOT/bin/caffeinate" 2>/dev/null
     checks_failed=0
     [ "$rc" -eq 0 ] || { echo "  FAIL  the run ended with exit code $rc (timeout is ${TIMEOUT}s)"; checks_failed=1; }
     # shellcheck disable=SC1090

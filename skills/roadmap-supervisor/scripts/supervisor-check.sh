@@ -906,7 +906,7 @@ resume_body() {
 
   # Only Claude rows need the worker watcher; an envoy has its own waiter.
   RS_WATCHER="$("$WW" status "$DIR" 2>/dev/null)"
-  if printf '%s\n' "$rows" | grep -v '\.envoy/runs/' | grep -q .; then
+  if printf '%s\n' "$rows" | grep -v '\.envoy/runs/' | grep . > /dev/null; then
     echo "worker watcher: ${RS_WATCHER:-unknown}"
     printf '%s\n' "$events" | sed 's/^/  /'
     case "$events" in "worker-watch: nothing to report"*) ;; *) RS_URGENT=1 ;; esac
@@ -1074,7 +1074,7 @@ cmd_adopt() {
   bad() { fails=1; echo "FAIL  $1"; }
   fsha="$(full "$sha")" || die "adopt: commit $sha does not exist in $REPO"
   head="$(git -C "$REPO" rev-parse "$MAIN")"; verified="$(cat "$CHECK/verified-head")"
-  git -C "$REPO" rev-list --first-parent "$verified..$head" | grep -qx "$fsha" \
+  git -C "$REPO" rev-list --first-parent "$verified..$head" | grep -x "$fsha" > /dev/null \
     || die "adopt: $sha is not one of the commits on $MAIN after the verified head"
   if [ "$by" = supervisor ]; then
     while IFS= read -r f; do
@@ -1086,7 +1086,7 @@ cmd_adopt() {
   elif ! printf '%s' "$reason" | grep -qE '"[^"]+"|“[^”]+”'; then
     d="$(printf '%s' "$reason" | grep -oE '(^|[^A-Za-z0-9])D[0-9]+' | grep -oE 'D[0-9]+' | head -n 1)"
     if [ -z "$d" ]; then bad "--by operator needs the answered D<n>, or the operator's own words in quotes, in --reason"
-    elif ! cat "$DIR"/pending-decisions*.md "$(head -n 1 "$DIR/ledger.path" 2>/dev/null || echo /dev/null)" 2>/dev/null | grep -qE "^## $d · .*ANSWERED"; then
+    elif [ -z "$(grep -hE "^## $d · .* · ANSWERED · " "$DIR"/pending-decisions*.md "$(head -n 1 "$DIR/ledger.path" 2>/dev/null)" 2>/dev/null)" ]; then
       bad "$d is not an answered decision of this supervisor"
     fi
   fi
@@ -1165,10 +1165,10 @@ cmd_accept() {
     local unknown=0
     while IFS= read -r c; do
       [ -n "$c" ] || continue
-      if printf '%s\n' ${mine[@]+"${mine[@]}"} | grep -qx "$c"; then continue; fi
+      if printf '%s\n' ${mine[@]+"${mine[@]}"} | grep -x "$c" > /dev/null; then continue; fi
       # A commit of a session accepted earlier, while another session's commit kept the verified head back.
       if grep -qx "$c" "$CHECK/accounted" 2>/dev/null; then continue; fi
-      if printf '%s\n' ${others[@]+"${others[@]}"} | grep -qx "$c"; then earliest="$c"; continue; fi
+      if printf '%s\n' ${others[@]+"${others[@]}"} | grep -x "$c" > /dev/null; then earliest="$c"; continue; fi
       unknown=1
       bad "commit $(git -C "$REPO" log -1 --format='%h %s' "$c") is on $MAIN after the verified head and belongs to no named session"
       x="$(git -C "$REPO" rev-parse --short "$c")"
@@ -1248,7 +1248,7 @@ cmd_accept() {
     out="$(cd "$REPO" && "$HR" --timeout "$LOCK_WAIT_SECONDS" -c "$TESTCMD" 2>&1)"; rc=$?
     printf '%s\n' "$out" | tail -n 15 | sed 's/^/      | /'
     if [ "$rc" -eq 0 ]; then good "test command exited 0"; tests="tests"
-    elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && printf '%s\n' "$out" | grep -q '^heavy-run: '; then
+    elif { [ "$rc" -eq 75 ] || [ "$rc" -eq 73 ]; } && grep -q '^heavy-run: ' <<< "$out"; then
       bad "tests (heavy-run lock not free): the test command did not run; the heavy-run line above says why. Run accept again once it is free"
     else bad "test command exited $rc"; fi
     counts="$(printf '%s\n' "$out" | test_counts)"; base="$(num "$(cat "$CHECK/tests-baseline" 2>/dev/null)")" || base=""
@@ -1273,7 +1273,7 @@ cmd_accept() {
         local abs=0 try at_rev="$head" at_name="$MAIN" at_tag=""
         case "$cl" in *@*)
           at_name="${cl#*@}"; cl="${cl%%@*}"; at_tag="@$at_name"
-          at_rev="$(full "$at_name")" && printf '%s\n' "$own" | grep -qx "$at_rev" \
+          at_rev="$(full "$at_name")" && grep -qx "$at_rev" <<< "$own" \
             || { bad "cited commit $at_name is not one of this session's: $cite"; continue; } ;;
         esac
         case "$cf" in "$REPO"/*) cf="${cf#"$REPO"/}" ;; esac
