@@ -5,7 +5,7 @@
 #   supervisor-check.sh setup  <dir> --repo <path> --main <branch> [--test '<command>']
 #   supervisor-check.sh grant-script <dir> --ttl <ttl> <REF>...
 #   supervisor-check.sh secrets-marker <worktree path>
-#   supervisor-check.sh resume <dir>
+#   supervisor-check.sh resume <dir> [--full]
 #   supervisor-check.sh accept <dir> <item> <sha> [--merge] [--also <sha>]... [--running <sha>]...
 #                              [--scope <path-or-glob>]... [--allow-dirty <path-or-glob>]...
 #                              [--report <file>] [--no-tests] [--secret-ok <file>:<line>]...
@@ -13,8 +13,8 @@
 #   supervisor-check.sh accepted <dir>
 #
 # preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
-#   resolves the six script paths (this skill's pending-watch.sh, supervisor-check.sh,
-#   heavy-run.sh and envoy-session.sh, and the managed-session skill's create-session.sh and stop-session.sh,
+#   resolves the eight script paths (this skill's pending-watch.sh, worker-watch.sh,
+#   supervisor-check.sh, heavy-run.sh, envoy-session.sh and overnight.sh, and the managed-session skill's create-session.sh and stop-session.sh,
 #   searched in $MANAGED_SESSION_DIR, <project>/.claude/skills, ~/.claude/skills,
 #   ~/.agents/skills) and checks each role skill of references/role-skill-map.md in
 #   <project>/.claude/skills or ~/.claude/skills. Prints the paths to record in Config, the
@@ -38,8 +38,11 @@
 #   secret waits at a permission prompt; a WARN with --secrets). Without --secrets a problem there is a WARN. With --secrets '<REF> <REF>' each one is a
 #   FAIL, and so is each ref missing from `ak secrets list`; grants are not checked (only a real
 #   run can tell). Refs are upper case: [A-Z][A-Z0-9_]*.
-#   Exits 1 only when the project folder, Herdr or a script is missing, the sandbox blocks
-#   one, or --secrets finds a problem; a missing role skill or guard hook is a warning.
+#   It prints the power source (`Power:`). A project folder that is not a git repository fails,
+#   because setup would stop there; a folder that only holds repositories one level down is a
+#   warning that names them.
+#   Exits 1 only when the project folder, its repository, Herdr or a script is missing, the
+#   sandbox blocks one, or --secrets finds a problem; a missing role skill or guard hook is a warning.
 # grant-script: run after setup. Writes <dir>/grant-secrets.sh (mode 700, no value in it) for the
 #   operator to run in a terminal of their own: a cd to the repository, then one
 #   `ak secrets grant <REF> --agent claude --repo --ttl <ttl>` per ref. <ttl> is a number and
@@ -56,7 +59,7 @@
 #   --porcelain` of the main checkout: what was modified or untracked before supervision) and
 #   <dir>/.check/verified-head (the main head). Run it again to change the test command.
 #   It also writes <dir>/.gitignore when missing, so this machine's run state (.check/,
-#   .pending-state/, ledger.path, accepted.tsv, permission-suggestions.json, grant-secrets.sh, and the raw
+#   .pending-state/, .worker-watch/, .overnight/, ledger.path, accepted.tsv, permission-suggestions.json, grant-secrets.sh, and the raw
 #   questions/, ideas/, actions/, reports/ files) stays out of git while the Markdown
 #   records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) can be committed.
 # resume: run first on every wake-up, compaction or restart. Prints the main head and the
@@ -69,8 +72,16 @@
 #   outstanding, ended without its report copied to reports/, never got its brief, or its pane
 #   is blocked), the ledger state, the open items, the
 #   watcher state and the accepted items. Then "DO now" with the commands that must follow,
-#   and the rules in resume-rules.txt. It changes nothing but <dir>/.check/boot-time, the
-#   machine's boot time it compares with on the next resume.
+#   and the rules in resume-rules.txt. It also prints the current time in the timezone of
+#   Config, whether the machine slept since the last resume (once, with the sessions whose turn
+#   was cut), the events `worker-watch.sh check` sees now, a worker watcher that is off, a
+#   session name that no longer matches Config, a permission mode that differs between this
+#   session and a worker, and a heavy-run lock held for more than 60 minutes.
+#   When a session runs (or the loop is paused), nothing needs doing and the main head,
+#   sessions.md, the ledger, the actions, the accepted items, the panes, the load level and the
+#   warnings are the same as at the last resume, it prints at most 6 lines that start with
+#   "NO CHANGE" instead. --full always prints everything: use it after a compaction or a restart.
+#   It changes nothing but its own notes in <dir>/.check/ (boot-time, last-resume, fingerprint).
 # accept, then confirm: the only way an item becomes done. <sha> is the commit the report cites. Checks:
 #   - <sha> is on the main branch; with --merge it is also a --no-ff merge (two parents);
 #   - every first-parent commit on main after the verified head is <sha>, an --also commit of
@@ -105,6 +116,8 @@ PW="$HERE/pending-watch.sh"
 SCAN="$HERE/secret-scan.sh"
 HR="$HERE/heavy-run.sh"
 ES="$HERE/envoy-session.sh"
+WW="$HERE/worker-watch.sh"
+OV="$HERE/overnight.sh"
 
 # The machine is overloaded when the 1-minute load is above this many times the core count,
 # or when less than this percentage of memory is free. One full test run limited to one
@@ -117,6 +130,8 @@ LOW_MEMFREE_PCT=10
 # that swapped once shows it more than 80 percent used for days.
 HIGH_SWAP_USED_PCT=80
 SWAP_LOW_MEMFREE_PCT=25
+# A heavy-run lock held longer than this is worth a look.
+LOCK_LONG_SECONDS=3600
 # How long accept waits for the heavy-run lock before it fails: it must fit in one tool call.
 LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
 
@@ -195,6 +210,73 @@ boot_time() {
   if [ -n "${SUPERVISOR_CHECK_BOOTTIME+x}" ]; then num "$SUPERVISOR_CHECK_BOOTTIME"; return; fi
   num "$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')" && return
   num "$(awk '/^btime / { print $2 }' /proc/stat 2>/dev/null)"
+}
+
+# Epoch seconds of the last wake-up and the sleep before it; nothing where the system has none.
+wake_time() {
+  if [ -n "${SUPERVISOR_CHECK_WAKETIME+x}" ]; then num "$SUPERVISOR_CHECK_WAKETIME"; return; fi
+  num "$(sysctl -n kern.waketime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')"
+}
+sleep_time() {
+  if [ -n "${SUPERVISOR_CHECK_SLEEPTIME+x}" ]; then num "$SUPERVISOR_CHECK_SLEEPTIME"; return; fi
+  num "$(sysctl -n kern.sleeptime 2>/dev/null | sed -n 's/^{ *sec = \([0-9]*\),.*/\1/p')"
+}
+# "AC Power" or "Battery Power"; nothing when it cannot be read.
+power_source() { pmset -g ps 2>/dev/null | sed -n "s/^Now drawing from '\(.*\)'.*/\1/p"; }
+# at <epoch> [timezone]: local date and time.
+at() (
+  [ -z "${2:-}" ] || export TZ="$2"
+  date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M'
+)
+
+# session_facts: what Herdr and Claude Code know about this session and the running Claude rows
+# of sessions.md, tab-separated: "self <name> <mode>" and "worker <name> <pane status> <mode>".
+# "-" stands for a value that cannot be read. Exit 1 when Herdr cannot be read. No transcript text.
+session_facts() {
+  python3 -I - "$DIR/sessions.md" <<'PY'
+import glob, json, os, re, subprocess, sys
+claude = os.environ.get("WORKER_WATCH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+def herdr(*a):
+    try: r = subprocess.run(("herdr",) + a, capture_output=True, text=True, errors="replace", timeout=20)
+    except (OSError, subprocess.SubprocessError): return {}
+    try: v = json.loads(r.stdout)["result"]
+    except (ValueError, KeyError, TypeError): return {}
+    return v if isinstance(v, dict) else {}
+def sid_of(a): return str((a.get("agent_session") or {}).get("value") or "")
+def mode_of(sid):
+    files = glob.glob(os.path.join(claude, "projects", "*", sid + ".jsonl")) if re.fullmatch(r"[A-Za-z0-9-]+", sid) else []
+    if not files: return "-"
+    try:
+        with open(max(files, key=os.path.getmtime), "rb") as f:
+            size = f.seek(0, 2); f.seek(max(0, size - 200000)); tail = f.read().decode(errors="replace").splitlines()
+    except OSError: return "-"
+    for l in reversed(tail):
+        if '"permissionMode"' not in l: continue
+        try: e = json.loads(l)
+        except ValueError: continue
+        if isinstance(e, dict) and re.fullmatch(r"[A-Za-z]+", str(e.get("permissionMode") or "")): return e["permissionMode"]
+    return "-"
+me = herdr("pane", "current").get("pane") or {}
+name = "-"
+for p in glob.glob(os.path.join(claude, "sessions", "*.json")) if sid_of(me) else []:
+    try:
+        with open(p) as f: s = json.load(f)
+    except (OSError, ValueError): continue
+    if isinstance(s, dict) and s.get("sessionId") == sid_of(me) and s.get("name"): name = re.sub(r"\s+", " ", str(s["name"]))
+print("self\t%s\t%s" % (name, mode_of(sid_of(me))))
+agents = herdr("agent", "list").get("agents")
+if agents is None: sys.exit(1)
+agents = {a.get("pane_id"): a for a in agents}
+try:
+    with open(sys.argv[1], errors="replace") as f: lines = f.read().splitlines()
+except OSError: lines = []
+for l in lines:
+    cells = [c.strip().strip("`*") for c in l.split("|")]
+    if not any(c.startswith("running") for c in cells) or ".envoy/runs/" in l: continue
+    pane = re.search(r"\b[A-Za-z0-9]+:p[A-Za-z0-9]+\b", l)
+    a = agents.get(pane.group(0)) if pane else None
+    print("worker\t%s\t%s\t%s" % (next((c for c in cells if c), "-"), a.get("agent_status", "-") if a else "no agent", mode_of(sid_of(a)) if a else "-"))
+PY
 }
 
 # sandbox_check <project> <program path>...: prints a FAIL per folder or program worker
@@ -435,10 +517,23 @@ cmd_preflight() {
       && { ms="$(cd "$d" && pwd -P)"; break; }
   done
   echo "Script paths (record them in Config):"
-  for s in "$PW" "$SELF" "$HR" "$ES" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
+  for s in "$PW" "$WW" "$SELF" "$HR" "$ES" "$OV" ${ms:+"$ms/scripts/create-session.sh" "$ms/scripts/stop-session.sh"}; do
     if [ -x "$s" ]; then echo "  $(basename "$s")=$s"; else echo "FAIL: not executable: $s"; fails=1; fi
   done
   echo "Session directory: $proj  (run create-session.sh from here)"
+  if ! git -C "$proj" rev-parse --show-toplevel > /dev/null 2>&1; then
+    # setup needs a repository; the session directory may be the folder above it.
+    local inner="" g
+    for g in "$proj"/*/.git; do [ ! -e "$g" ] || { g="${g%/.git}"; inner="$inner ${g##*/}"; }; done
+    if [ -n "$inner" ]; then echo "WARN: $proj is not a git repository; give setup --repo the one the work is in:$inner"
+    else echo "FAIL: $proj is not a git repository, so setup would stop there. Fix (operator): name the repository's folder, or run git init"; fails=1; fi
+  fi
+  local power; power="$(power_source)"
+  case "$power" in
+    "") echo "Power: unknown" ;;
+    *Battery*) echo "Power: $power (the machine sleeps when it is idle or the lid closes, and every session stops with it)" ;;
+    *) echo "Power: $power" ;;
+  esac
   # Envoy kinds are optional: without envoy-peer or a selectable kind every tier stays Claude.
   local kinds=""
   [ -x "$ES" ] && kinds="$(cd "$proj" 2>/dev/null && "$ES" kinds 2>/dev/null | awk -F'\t' '$2 == "selectable" { printf "%s%s", sep, $1; sep = " " }')"
@@ -501,6 +596,8 @@ write_run_gitignore() {
 # The Markdown records (state.md, sessions.md, briefs/, follow-ups.md, pending decisions) stay.
 .check/
 .pending-state/
+.worker-watch/
+.overnight/
 ledger.path
 accepted.tsv
 permission-suggestions.json
@@ -544,16 +641,57 @@ cmd_setup() {
 }
 
 cmd_resume() {
-  local n=0 do_lines=() line pane panes="" head verified count load cores free swap boot high=0
-  add_do() { n=$((n + 1)); do_lines+=("  $n. $1"); }
+  local full=0 body rc=0 fp="" last=""
+  case "${1:-}" in "") ;; --full) full=1 ;; *) die "resume: unknown argument $1" ;; esac
+  body="$(mktemp "${TMPDIR:-/tmp}/supervisor-resume.XXXXXX")" || die "resume: no temporary file"
+  # Not a subshell: resume_body leaves what the short form needs in the RS_* variables.
+  RS_NOW="$(date +%s)" RS_URGENT=0 RS_RUNNING=0 RS_PAUSED=0 RS_FACTS="" RS_LOAD="" RS_CLOCK="" RS_WATCHER=""
+  resume_body > "$body" 2>&1 || rc=$?
+  if [ -d "$CHECK" ]; then
+    fp="$({ printf '%s\n' "$RS_FACTS"; for f in "$DIR/sessions.md" "$DIR/operator-actions.md" "$DIR/accepted.tsv" "$(cat "$DIR/ledger.path" 2>/dev/null)"; do
+      echo "== $f"; [ -z "$f" ] || cat "$f" 2>/dev/null; done; } | shasum -a 256 | awk '{ print $1 }')"
+    last="$(cat "$CHECK/fingerprint" 2>/dev/null)"
+    printf '%s\n' "$fp" > "$CHECK/fingerprint"
+  fi
+  # Work that waits for nobody (no session runs, the loop is not paused) must not be hidden.
+  if [ "$full" -eq 0 ] && [ "$rc" -eq 0 ] && [ "$RS_URGENT" -eq 0 ] && [ -n "$fp" ] && [ "$fp" = "$last" ] \
+    && { [ "$RS_RUNNING" -gt 0 ] || [ "$RS_PAUSED" -eq 1 ]; }; then
+    echo "NO CHANGE since the last resume${RS_LAST:+ ($RS_LAST)}"
+    echo "$RS_LOAD"
+    echo "$RS_RUNNING session(s) running; worker watcher: $RS_WATCHER"
+    echo "$RS_CLOCK"
+    if [ "$RS_PAUSED" -eq 1 ]; then echo "Next: handle the message or watcher exit that woke you, if any. Otherwise the loop is paused: schedule no wake-up and end the turn."
+    else echo "Next: handle the message or watcher exit that woke you, if any. Otherwise read no pane, send nothing, schedule the next wake-up in 3600 s (about $(at $((RS_NOW + 3600)) "$RS_TZ" | cut -d' ' -f2)) with noop: true, and end the turn."; fi
+    "$PW" line "$DIR" 2>/dev/null | head -n 1
+  else
+    cat "$body"
+  fi
+  rm -f "$body"
+  return "$rc"
+}
+
+# resume_body: the full output. add_do is work that something new made necessary; add_step is
+# the part of the list that is the same on every wake-up. fact adds to the fingerprint.
+resume_body() {
+  local n=0 do_lines=() line pane panes="" head verified count load cores free swap boot high=0 config="" facts=""
+  add_step() { n=$((n + 1)); do_lines+=("  $n. $1"); }
+  add_do() { RS_URGENT=1; add_step "$1"; }
+  fact() { RS_FACTS="$RS_FACTS$1"$'\n'; }
 
   echo "supervisor-check: resume $DIR"
+  # The timezone is written in Config ("timezone: Asia/Saigon"); without one, the machine's.
+  [ ! -f "$DIR/state.md" ] || config="$(awk '/^## / { on = ($0 ~ /^## Config/) } on' "$DIR/state.md")"
+  RS_TZ="$(printf '%s\n' "$config" | grep -i 'timezone' | grep -oE '[A-Z][A-Za-z_]+/[A-Z][A-Za-z_/+-]+' | head -n 1)"
+  [ -z "$RS_TZ" ] || [ ! -d /usr/share/zoneinfo ] || [ -e "/usr/share/zoneinfo/$RS_TZ" ] || RS_TZ=""
+  RS_CLOCK="now: $(at "$RS_NOW" "$RS_TZ")${RS_TZ:+ ($RS_TZ)}; copy this time into state.md and sessions.md, never guess one"
+  echo "$RS_CLOCK"
   if [ -f "$CHECK/conf" ]; then
     load_conf
     head="$(git -C "$REPO" rev-parse "$MAIN")"
     verified="$(cat "$CHECK/verified-head" 2>/dev/null || echo "$head")"
     count="$(git -C "$REPO" rev-list --first-parent --count "$verified..$head" 2>/dev/null || echo '?')"
     echo "main: $MAIN at $(git -C "$REPO" rev-parse --short "$head"), verified up to $(git -C "$REPO" rev-parse --short "$verified" 2>/dev/null || echo '?'), $count commit(s) not checked yet"
+    fact "main $head $verified"
     [ "$count" = 0 ] || git -C "$REPO" log --first-parent --format='  %h %s' "$verified..$head" 2>/dev/null | head -n 20
     echo "test command: ${TESTCMD:-none, so accept skips the tests. Once state.md has one, run setup again with --test}"
   else
@@ -567,6 +705,7 @@ cmd_resume() {
   if [ -n "$free" ] && awk -v f="$free" -v m="$LOW_MEMFREE_PCT" 'BEGIN { exit !(f < m) }'; then high=1; fi
   if [ -n "$swap" ] && [ -n "$free" ] && awk -v s="$swap" -v m="$HIGH_SWAP_USED_PCT" -v f="$free" -v l="$SWAP_LOW_MEMFREE_PCT" \
     'BEGIN { exit !(s > m && f < l) }'; then high=1; fi
+  fact "high $high"
   line="load: ${load:-?} on ${cores:-?} cores, memory free ${free:-?}%, swap used ${swap:-?}%"
   if [ "$high" -eq 1 ]; then
     echo "$line (HIGH)"
@@ -574,6 +713,7 @@ cmd_resume() {
   else
     echo "$line"
   fi
+  RS_LOAD="$line"
   # A restart since the last resume: a resumed worker re-runs the command it was running.
   if boot="$(boot_time)" && [ -d "$CHECK" ]; then
     # Boot times read a little apart (Linux btime, a clock step) are the same boot.
@@ -584,12 +724,39 @@ cmd_resume() {
     printf '%s\n' "$boot" > "$CHECK/boot-time"
   fi
 
+  # Only when the operator turned it on; resume never starts it.
+  local night
+  if [ -d "$DIR/.overnight" ] && night="$("$OV" status "$DIR" 2>/dev/null)" && [ "$night" != off ]; then
+    night="$(printf '%s\n' "$night" | sed -E 's/^on until (.*) \(.*/\1/')"
+    echo "overnight: until $night"; fact "overnight $night"
+    case "$(power_source)" in *Battery*)
+      echo "WARN: overnight mode is on but the machine runs on battery: a closed lid or an empty battery stops every session. Tell the operator."; fact "battery" ;;
+    esac
+  fi
+
+  # What the worker watcher sees now, and the sleep since the last resume.
+  local events cut="" woke slept prev
+  events="$("$WW" check "$DIR" 2>/dev/null)" || events=""
+  prev="$(num "$(cat "$CHECK/last-resume" 2>/dev/null)")" || prev=""
+  RS_LAST="${prev:+$(at "$prev" "$RS_TZ")}"
+  if [ -d "$CHECK" ]; then
+    if [ -n "$prev" ] && woke="$(wake_time)" && [ "${woke%.*}" -gt "${prev%.*}" ]; then
+      slept="$(sleep_time)" || slept=""
+      echo "machine: slept since the last resume, awake again at $(at "$woke" "$RS_TZ")${slept:+ after $(( (woke - slept) / 60 )) min}"
+      cut="$(printf '%s\n' "$events" | awk '$2 == "api-cut" { printf "%s%s (%s)", s, $3, $4; s = ", " }')"
+      if [ -n "$cut" ]; then add_do "The machine slept and cut the turn of: $cut. Unless the load line above is HIGH or the machine restarted, send each one \`continue\` once with herdr agent prompt."
+      else add_do "The machine slept; no session's turn was cut. A session may still wait on a download or a connection that died: look at each one that stays idle."; fi
+    fi
+    printf '%s\n' "$RS_NOW" > "$CHECK/last-resume"
+  fi
+
+  facts="$(session_facts 2>/dev/null)" || true
+  fact "$(printf '%s\n' "$facts" | cut -f1-4)"
+
   if [ -f "$DIR/state.md" ]; then
     # Only the Config part counts: Items and Decisions may mention "loop:" or "TBD" in prose.
-    local config
-    config="$(awk '/^## / { on = ($0 ~ /^## Config/) } on' "$DIR/state.md")"
     [ -n "$config" ] || { echo "state.md: no \"## Config\" heading; reading the whole file"; config="$(cat "$DIR/state.md")"; }
-    line="$(printf '%s\n' "$config" | grep -o 'loop: [a-z]*' | tail -n 1)"
+    line="$(printf '%s\n' "$config" | tr '[:upper:]' '[:lower:]' | grep -oE 'loop( state)?: *(running|paused)' | tail -n 1 | sed -E 's/^loop( state)?: */loop: /')"
     echo "${line:-loop: not recorded in state.md Config}"
     if printf '%s\n' "$config" | grep -q 'TBD'; then
       echo "state.md Config: has TBD value(s)"
@@ -605,9 +772,19 @@ cmd_resume() {
       echo "state.md Config: no heavy-run.sh path"
       add_do "Config has no heavy-run.sh path: run $(q "$SELF") preflight <project path> and write its heavy-run.sh path and Machine line into Config; every brief runs the full test suite through it."
     fi
-    case "$line" in "loop: paused") PAUSED=1 ;; *) PAUSED=0 ;; esac
+    [ "$line" != "loop: paused" ] || RS_PAUSED=1
+    # Workers address messages to the name in their brief; a reopened session may have another.
+    local named me mode other
+    me="$(printf '%s\n' "$facts" | awk -F'\t' '$1 == "self" { print $2 }')"; mode="$(printf '%s\n' "$facts" | awk -F'\t' '$1 == "self" { print $3 }')"
+    named="$(printf '%s\n' "$config" | grep -iE "this session('s name)?: " | head -n 1 | sed -E 's/^[^:]*: *//; s/ *[(;].*$//; s/[`*]//g')"
+    if [ -n "$named" ] && [ -n "$me" ] && [ "$me" != "-" ] && [ "$named" != "$me" ]; then
+      echo "this session: $me (Config says $named)"
+      add_do "This session is now named \"$me\", but Config says \"$named\": write the new name into Config. A worker whose brief asks for a SendMessage cannot reach you: tell it, with herdr agent prompt, to write its report to $DIR/reports/<its name>.txt."
+    fi
+    other="$(printf '%s\n' "$facts" | awk -F'\t' -v m="$mode" '$1 == "worker" && $4 != "-" && $4 != m { printf "%s%s (%s)", s, $2, $4; s = ", " }')"
+    [ -z "$other" ] || [ "${mode:--}" = "-" ] || echo "WARN: this session runs in permission mode $mode, but $other: messages between them may be held back. Use report files and herdr agent prompt, not SendMessage."
   else
-    echo "state.md: MISSING"; PAUSED=0
+    echo "state.md: MISSING"
     add_do "No state.md: see the end of the Resume section in SKILL.md."
   fi
 
@@ -615,6 +792,7 @@ cmd_resume() {
   local rows="" have_panes=0
   # A row is running when one of its cells starts with "running" (the status column).
   [ -f "$DIR/sessions.md" ] && rows="$(awk -F'|' '{ for (i = 1; i <= NF; i++) { c = $i; gsub(/^[ \t]+|[ \t]+$/, "", c); if (c ~ /^running/) { print; next } } }' "$DIR/sessions.md")"
+  RS_RUNNING="$(printf '%s\n' "$rows" | grep -c .)"
   if [ -n "$rows" ]; then
     if command -v herdr > /dev/null 2>&1 && panes="$(herdr pane list 2>/dev/null)" && [ -n "$panes" ]; then have_panes=1; fi
     [ "$have_panes" -eq 1 ] || echo "  (herdr pane list is unavailable: check each pane yourself with herdr agent get <pane>)"
@@ -663,6 +841,20 @@ cmd_resume() {
     echo "  none"
   fi
 
+  # Only Claude rows need the worker watcher; an envoy has its own waiter.
+  RS_WATCHER="$("$WW" status "$DIR" 2>/dev/null)"
+  if printf '%s\n' "$rows" | grep -v '\.envoy/runs/' | grep -q .; then
+    echo "worker watcher: ${RS_WATCHER:-unknown}"
+    printf '%s\n' "$events" | sed 's/^/  /'
+    case "$events" in "worker-watch: nothing to report"*) ;; *) RS_URGENT=1 ;; esac
+    case "$RS_WATCHER" in on*) ;; *) add_do "Handle the worker events above, then start with run_in_background: $(q "$WW") watch $(q "$DIR")" ;; esac
+  fi
+  line="$("$HR" --holder 2>/dev/null)"
+  local heldfor; heldfor="$(printf '%s\n' "$line" | sed -nE 's/.*; held ([0-9]+)s, [0-9]+ waiting$/\1/p')"
+  if [ -n "$heldfor" ] && [ "$heldfor" -gt "$LOCK_LONG_SECONDS" ]; then
+    RS_URGENT=1; echo "WARN: the heavy-run lock has been held for $((heldfor / 60)) minutes: $line"
+  fi
+
   local ledger="" lp_ok=1 out
   [ -f "$DIR/ledger.path" ] && ledger="$(cat "$DIR/ledger.path")"
   case "$ledger" in ""|*pending-decisions.final.md) lp_ok=0 ;; esac
@@ -694,11 +886,11 @@ cmd_resume() {
   out="$("$PW" action-list "$DIR" 2>&1)" || true
   if [ -n "$out" ]; then printf '%s\n' "$out" | sed 's/^/  /'; else echo "  none"; fi
 
-  add_do "Run ListAgents: a session listed there but not in sessions.md is not yours."
-  if [ "${PAUSED:-0}" -eq 1 ]; then
-    add_do "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
+  add_step "Run ListAgents: a session listed there but not in sessions.md is not yours."
+  if [ "$RS_PAUSED" -eq 1 ]; then
+    add_step "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
   fi
-  add_do "Continue with \"On each wake-up or message\" in references/monitoring-loop.md (read it first if its text is not in this conversation)."
+  add_step "Continue with \"On each wake-up or message\" in references/monitoring-loop.md (read it first if its text is not in this conversation)."
   echo "DO now, in order:"
   printf '%s\n' "${do_lines[@]}"
   if [ -f "$HERE/resume-rules.txt" ]; then
@@ -993,7 +1185,7 @@ case "$cmd" in
   setup) cmd_setup "$@" ;;
   grant-script) cmd_grant_script "$@" ;;
   secrets-marker) cmd_secrets_marker ;;
-  resume) cmd_resume ;;
+  resume) cmd_resume "$@" ;;
   accept) cmd_accept "$@" ;;
   confirm) cmd_confirm "$@" ;;
   accepted) cmd_accepted ;;
