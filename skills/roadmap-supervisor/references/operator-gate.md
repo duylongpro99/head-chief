@@ -25,8 +25,8 @@ Every operator question is first an item in the pending-decisions ledger
    do nothing more: the item stays OPEN in the ledger, the tab badge and the footer line
    keep it visible, and the watcher keeps reminding.
 
-Why step 3: while a dialog is open, nothing wakes you. Worker reports, cross-session
-messages and the watcher's `user-edit` exit all wait in a queue and arrive only after the
+Why step 3: while a dialog is open, nothing wakes you. The exits of both watchers and
+cross-session messages all wait in a queue and arrive only after the
 dialog closes. After a dialog closes, handle the queued events before anything else.
 
 Write each question (the ledger item, the chat line and any dialog) like this:
@@ -158,8 +158,8 @@ answer:
    operator in chat to confirm one (`D<n>: A` or `D<n>: B`).
 3. Read what `record` and `seen` print on stderr: another answer still waiting in the file must
    be recorded too.
-4. Put the answer into the next brief as "After the answer" above says, or SendMessage it
-   to the session it blocks. Update `state.md` as step 6 of "On each wake-up or message"
+4. Put the answer into the next brief as "After the answer" above says, or send it to the
+   session it blocks ("Answering a session" in `references/monitoring-loop.md`). Update `state.md` as step 6 of "On each wake-up or message"
    in `references/monitoring-loop.md` says.
 5. After a `user-edit` exit, always run `pending-watch.sh synced <dir>` before restarting,
    even when you wrote nothing (a `Seen: [x]` the operator set, or a typo fix): without it the

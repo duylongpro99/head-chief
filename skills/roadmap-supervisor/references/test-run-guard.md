@@ -43,7 +43,7 @@ calls a runner's API. A version on the package name (`npx jest@29`) is the same 
 
 | Call | Result |
 |---|---|
-| Anything through `heavy-run.sh` | passes: the lock owns that run |
+| Anything through `heavy-run.sh` | passes: the lock owns that run, and its `--max-run` (60 minutes by default, exit 124) ends one that hangs |
 | A project script: `npm test -- <paths>`, `npm run …`, `pnpm test`, `yarn test`, `bun run test`, `deno task`, `make`, `just`, `task`, `mise run`, `composer`, `rake` | passes: the script holds the project's limits |
 | Workspace fan-out: `pnpm -r` or a `--filter` that selects several packages (a glob, `...`, `^`, or more than one), `yarn workspaces foreach -p` (also `-pA`, `-Apt`), `pnpm recursive`, `turbo run` without one concrete `--filter`, `nx run-many`/`affected`, `lerna run` | needs `--workspace-concurrency=N`, `-j N`, `--concurrency=N` or `--parallel=N` (N at most the limit); `npm -ws` and `yarn workspaces foreach` without `-p` are serial and pass; `bun --filter` with several packages, or `bun run --workspaces`, needs `--sequential` |
 | A runner below, also through `npx`, `bunx`, `pnpm exec`/`dlx`, `yarn exec`/`dlx`, `npm exec`, `bun x`, `uv run`, `uvx`, `poetry run`, `pipenv run`, `pipx run`, `hatch run`, `pdm run`, `bundle exec`, `cross-env`, `dotenv`, `env-cmd`, `python -m`, `node <runner bin>`, `xargs` | checked against the table |

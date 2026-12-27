@@ -66,7 +66,7 @@ one of its options in another form (`d3 a`, `D3 → A`) is an answer: handle it 
    - It changes no code, plan or doc and makes no commit. The only file it may write is the
      report its skill writes, under the project's reports path; it skips any plan handoff
      its skill offers.
-   - Its closing SendMessage is the full advice in at most about 60 lines: the
+   - Its report file (`<dir>/reports/<topic>-advise.txt`, written when the operator is done) is the full advice in at most about 60 lines: the
      recommendation, each touched item and what changes in it, the options not taken, and
      what the operator confirmed, verbatim with the time.
 4. Open and dispatch it as SKILL.md "Briefs and dispatch" says.
@@ -78,7 +78,7 @@ one of its options in another form (`d3 a`, `D3 → A`) is an answer: handle it 
    may ask you to reopen it or answer B or C. When they already answered A, add a new ledger
    item for the same idea with the options "reopen the advise session", "drop" and "defer",
    and move the idea's Decisions line and held items to the new `D<n>`.
-6. When its report arrives: save it to `<dir>/reports/<topic>-advise.txt`, stop the session,
+6. When its report arrives (`<dir>/reports/<topic>-advise.txt`; save it there if it came by SendMessage): stop the session,
    set its row to `stopped`, and tell the operator in chat the `D<n>`, the recommendation in
    three to five lines, the path, and the answer to type. Run no `accept`: it made no commit
    and closes no item. Set `advise: none` on its Decisions line, then open the session of the
@@ -96,7 +96,7 @@ stays `open`.
 - A change to the plan or roadmap: one `-replan` session scoped to the touched phases and
   those that depend on them ("Before starting a phase" in `references/role-skill-map.md`);
   its brief names the idea file and the advise report. Add or change the rows in Items.
-- Scope inside the files a running session owns goes to that session by SendMessage;
+- Scope inside the files a running session owns goes to that session as "Answering a session" says;
   separate scope gets a new session ("Deciding on a session's questions" in
   `references/monitoring-loop.md`). Write any check the change alters into Decisions, and
   verify its report against the changed check, not the brief's.

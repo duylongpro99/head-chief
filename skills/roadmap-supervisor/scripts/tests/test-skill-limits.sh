@@ -66,6 +66,27 @@ printf '%s\n' "$checks" | grep -q 'Every test runner call' && printf '%s\n' "$ch
   && printf '%s\n' "$checks" | grep -q 'Exit 124' && printf '%s\n' "$checks" | grep -q 'do not re-run'
 check "the brief template asks for the worker limit on every runner call" $? "Checks in references/brief-template.md lacks the Test limits rule, the exit 124 check or the no-rerun rule"
 
+# Reports travel by file: a renamed supervisor or another permission mode cannot lose them.
+rules="$(awk '/^Rules$/ { on = 1 } on && /^### / { exit } on' "$SKILL/references/brief-template.md")"
+printf '%s\n' "$rules" | grep -q '<supervisor-dir>/reports/<session-name>\.txt' && printf '%s\n' "$rules" | grep -q '^Status: DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT' \
+  && ! printf '%s\n' "$rules" | grep -q 'SendMessage'
+check "the brief template asks for a report file with a Status line" $? "Rules in references/brief-template.md lacks the report path or the Status line, or still names SendMessage"
+
+grep -q 'worker-watch\.sh watch' "$SKILL/SKILL.md"; check "SKILL.md names the worker watcher" $?
+
+events="$(awk '/^## Worker events/ { on = 1; next } on && /^## / { exit } on' "$SKILL/references/monitoring-loop.md")"
+missing=""
+for e in $(awk '/^# Events:/ { on = 1; next } /^# A session that is working/ { exit } on && /^#   [a-z]/ { print $2 }' "$SKILL/scripts/worker-watch.sh"); do
+  printf '%s\n' "$events" | grep -q "^| \`$e\` |" || missing="$missing $e"
+done
+[ -n "$events" ] && [ -z "$missing" ]; check "the loop reference says what to do for every event the worker watcher prints" $? "no row for:$missing"
+
+grep -q 'only when the operator' "$SKILL/references/monitoring-loop.md" && ! grep -rlE '(^|[^`])caffeinate -' "$SKILL"/scripts/*.sh | grep -qv 'overnight\.sh$'
+check "the overnight mode is on only when the operator says so" $? "\"Running overnight\" lacks \"only when the operator\", or a script other than overnight.sh starts caffeinate"
+
+printf '%s\n' "$checks" | grep -q -- '--max-load' && printf '%s\n' "$checks" | grep -q -- '--max-run'
+check "the brief template forbids a waiting loop inside heavy-run.sh -c" $? "Checks in references/brief-template.md lacks --max-load or --max-run"
+
 grep -F -- '- **Parallel runs.**' "$SKILL/SKILL.md" | grep -q 'heavy-run\.sh'
 check "the Parallel runs rule names heavy-run.sh" $? "the \"Parallel runs\" bullet of SKILL.md does not name heavy-run.sh"
 
