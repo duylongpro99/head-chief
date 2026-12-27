@@ -199,7 +199,13 @@ bash ~/personal/head-chief/skills/roadmap-supervisor/scripts/supervisor-check.sh
 
 It must end with `RESULT: PREFLIGHT PASS`. A line under `Role skills:` that does not start with `ok` names a skill to install. A `Secrets` warning matters only when the workers will need API keys or passwords (see "Supervise a roadmap" above).
 
-**5. Start supervising.** Open a new Claude Code session in the project inside Herdr; a session that was already open does not see the new skills. Then run `/roadmap-supervisor`, or ask it in plain words, for example "supervise the roadmap in docs/roadmap.md" or "supervise the plan plans/<plan-dir>". The supervisor starts its own `/loop`. If it cannot, it gives you the exact `/loop <prompt>` line to type.
+**5. Start supervising.** Open a new Claude Code session for the supervisor from a shell inside Herdr, in the project:
+
+```bash
+~/personal/head-chief/skills/managed-session/scripts/create-session.sh --p-name myapp-supervisor --s-name myapp-supervisor --compact-window 200000
+```
+
+The supervisor runs for days and reads its whole context again each time it wakes, so it gets a smaller auto-compact window than the 400,000 tokens other sessions use; its state is in files and survives a compaction. A session that was already open does not see the new skills. In the new session, run `/roadmap-supervisor`, or ask it in plain words, for example "supervise the roadmap in docs/roadmap.md" or "supervise the plan plans/<plan-dir>". The supervisor starts its own `/loop`. If it cannot, it gives you the exact `/loop <prompt>` line to type.
 
 **Later.**
 

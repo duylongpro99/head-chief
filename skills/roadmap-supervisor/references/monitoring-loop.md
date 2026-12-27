@@ -113,6 +113,19 @@ back when the two sessions run in different permission modes, and lost when this
 renamed. A report that arrives as a message is a report: save it to
 `<dir>/reports/<session>.txt` with the Write tool and go on as usual.
 
+## Keeping your own context small
+
+Every wake-up reads your whole context again.
+
+- Never read a worker's transcript, a whole test or CI log, or a whole diff. Use what `resume`,
+  `accept` and the report file print, and open only the cited lines. What needs a long look
+  goes to a `-debug` session with a brief.
+- Write a decision, a pane ID and a time into `state.md` or `sessions.md` in the turn it
+  happens: after a compaction only the files are left.
+- When `resume` says so, run `supervisor-check.sh archive-decisions <dir>`: old decisions about
+  finished work move to `<dir>/state-archive.md` and still hold. Before you ask the operator
+  something that may have been settled, `grep` that file and the ledger archive.
+
 ## Sessions that do not report
 
 A session "owes a report" when its `sessions.md` row is not `stopped` and it has not sent

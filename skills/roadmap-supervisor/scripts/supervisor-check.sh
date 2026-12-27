@@ -13,6 +13,7 @@
 #                              [--report <file>] [--no-tests] [--fresh-tests] [--secret-ok <file>:<line>]...
 #   supervisor-check.sh confirm <dir> <item>
 #   supervisor-check.sh accepted <dir>
+#   supervisor-check.sh archive-decisions <dir> [--dry-run]
 #
 # preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
 #   resolves the eight script paths (this skill's pending-watch.sh, worker-watch.sh,
@@ -40,6 +41,10 @@
 #   secret waits at a permission prompt; a WARN with --secrets). Without --secrets a problem there is a WARN. With --secrets '<REF> <REF>' each one is a
 #   FAIL, and so is each ref missing from `ak secrets list`; grants are not checked (only a real
 #   run can tell). Refs are upper case: [A-Z][A-Z0-9_]*.
+#   It warns when this Claude session compacts only above 250 thousand tokens of context (from
+#   the command line of the claude process above it, then the settings files): a supervisor
+#   re-reads its whole context on every wake-up. The warning gives the command that opens a
+#   session with a smaller window; a running session cannot change its own.
 #   It prints the power source (`Power:`). A project folder that is not a git repository fails,
 #   because setup would stop there; a folder that only holds repositories one level down is a
 #   warning that names them.
@@ -78,7 +83,8 @@
 #   Config, whether the machine slept since the last resume (once, with the sessions whose turn
 #   was cut), the events `worker-watch.sh check` sees now, a worker watcher that is off, a
 #   session name that no longer matches Config, a permission mode that differs between this
-#   session and a worker, and a heavy-run lock held for more than 60 minutes.
+#   session and a worker, and a heavy-run lock held for more than 60 minutes. A state.md above
+#   30 KB with old decisions in it gets a DO line for archive-decisions.
 #   When a session runs (or the loop is paused), nothing needs doing and the main head,
 #   sessions.md, the ledger, the actions, the accepted items, the panes, the load level and the
 #   warnings are the same as at the last resume, it prints at most 6 lines that start with
@@ -123,6 +129,12 @@
 #   session are remembered so a later accept does not ask about them again). It refuses when accept
 #   did not pass for the item, or when main moved since then (run accept again).
 # accepted: prints <dir>/accepted.tsv (item, commit, time, tests|reused|no-tests).
+# archive-decisions: moves the entries of "## Decisions" in state.md that are more than 3 days old
+#   to <dir>/state-archive.md, unchanged and in order. It keeps an entry without a date, one that
+#   names a delegation or its scope, one marked [keep], and one that names an item not done yet:
+#   the item's own ID (M1), or a part of it (M1-p04) that accepted.tsv does not have. The old
+#   state.md stays as state.md.bak. An entry already in the archive is not added again. --dry-run
+#   only counts.
 set -uo pipefail
 
 die() { echo "supervisor-check: $*" >&2; exit 2; }
@@ -154,6 +166,9 @@ LOCK_LONG_SECONDS=3600
 LOCK_WAIT_SECONDS="${SUPERVISOR_CHECK_LOCK_WAIT_SECONDS:-300}"
 # A passed test run older than this is not used again, even on the same content.
 REUSE_SECONDS=86400
+# A supervisor whose context may grow past this is worth a warning, and so is a longer state.md.
+MAX_COMPACT_WINDOW=250000
+MAX_STATE_BYTES=30720
 
 [ "$#" -ge 2 ] || { usage; exit 2; }
 cmd="$1"; DIR="$2"; shift 2
@@ -175,6 +190,24 @@ load_conf() {
   # <dir> relative to the repository, when it lies inside it.
   REL=""
   case "$DIR/" in "$REPO"/*) REL="${DIR#"$REPO"/}" ;; esac
+}
+
+# compact_window <project>: the auto-compact window of the claude process this runs under, else of
+# the settings files, else nothing (Claude Code's own default applies).
+compact_window() {
+  local pid="$PPID" args="" f v
+  [ -z "${SUPERVISOR_CHECK_CLAUDE_ARGS+x}" ] || { args="$SUPERVISOR_CHECK_CLAUDE_ARGS"; pid=1; }
+  while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+    args="$(ps -p "$pid" -o command= 2>/dev/null)"
+    case "$args" in claude|claude\ *|*/claude|*/claude\ *) break ;; esac
+    args=""; pid="$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ')"
+  done
+  v="$(printf '%s' "$args" | sed -n 's/.*"autoCompactWindow"[ ]*:[ ]*\([0-9][0-9]*\).*/\1/p')"
+  for f in "$1/.claude/settings.local.json" "$1/.claude/settings.json" "$HOME/.claude/settings.json"; do
+    [ -z "$v" ] && [ -f "$f" ] || continue
+    v="$(tr -d '\n' < "$f" | sed -n 's/.*"autoCompactWindow"[ ]*:[ ]*\([0-9][0-9]*\).*/\1/p')"
+  done
+  printf '%s' "$v"
 }
 
 # matches <path> <pattern>...: the path equals a pattern, lies under it, or matches it as a glob.
@@ -554,6 +587,10 @@ cmd_preflight() {
     *Battery*) echo "Power: $power (the machine sleeps when it is idle or the lid closes, and every session stops with it)" ;;
     *) echo "Power: $power" ;;
   esac
+  local window; window="$(compact_window "$proj")"
+  if [ -n "$window" ] && [ "$window" -gt "$MAX_COMPACT_WINDOW" ]; then
+    echo "WARN: this session compacts only at $window tokens, and a supervisor reads its whole context again on every wake-up. Better: supervise from a new session, opened with (cd $(q "$proj") && ${ms:-<managed-session>}/scripts/create-session.sh --p-name $(basename "$proj")-supervisor --s-name $(basename "$proj")-supervisor --compact-window 200000)"
+  fi
   # Envoy kinds are optional: without envoy-peer or a selectable kind every tier stays Claude.
   local kinds=""
   [ -x "$ES" ] && kinds="$(cd "$proj" 2>/dev/null && "$ES" kinds 2>/dev/null | awk -F'\t' '$2 == "selectable" { printf "%s%s", sep, $1; sep = " " }')"
@@ -906,6 +943,12 @@ resume_body() {
   out="$("$PW" action-list "$DIR" 2>&1)" || true
   if [ -n "$out" ]; then printf '%s\n' "$out" | sed 's/^/  /'; else echo "  none"; fi
 
+  if [ -f "$DIR/state.md" ] && [ "$(wc -c < "$DIR/state.md")" -gt "$MAX_STATE_BYTES" ]; then
+    line="$(cmd_archive_decisions --dry-run 2>/dev/null)"
+    # Only when there is something to move: a long file with nothing old in it is not a task.
+    case "$line" in *": 0 decision"*|"") ;; *"can be archived"*)
+      add_do "state.md is $(( $(wc -c < "$DIR/state.md") / 1024 )) KB, read again after every compaction (${line#*: }). Run: $(q "$SELF") archive-decisions $(q "$DIR")" ;; esac
+  fi
   add_step "Run ListAgents: a session listed there but not in sessions.md is not yours."
   if [ "$RS_PAUSED" -eq 1 ]; then
     add_step "The loop is paused: if no new answer unblocks an item, schedule no wake-up and end the turn."
@@ -1297,6 +1340,106 @@ cmd_confirm() {
   echo "supervisor-check: $item recorded in accepted.tsv; verified head is now $(git -C "$REPO" rev-parse --short "$(cat "$CHECK/verified-head")"). Now mark $item done in state.md."
 }
 
+cmd_archive_decisions() {
+  local dry=0
+  case "${1:-}" in "") ;; --dry-run) dry=1 ;; *) die "usage: archive-decisions <dir> [--dry-run]" ;; esac
+  [ -f "$DIR/state.md" ] || die "archive-decisions: no $DIR/state.md"
+  command -v python3 > /dev/null 2>&1 || die "archive-decisions needs python3"
+  python3 -I - "$DIR" "$dry" <<'PY'
+import datetime, os, re, sys
+
+d, dry = sys.argv[1], sys.argv[2] == "1"
+path, arch = os.path.join(d, "state.md"), os.path.join(d, "state-archive.md")
+text = open(path, encoding="utf-8").read()
+lines = text.splitlines(keepends=True)
+start = next((i for i, l in enumerate(lines) if re.match(r"## Decisions\b", l)), None)
+if start is None:
+    print("supervisor-check: state.md has no \"## Decisions\"; nothing to archive")
+    sys.exit(0)
+end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+
+# Items not done: the first word of each row of the Items table whose status does not say done.
+open_ids, in_items = set(), False
+for l in lines:
+    if l.startswith("## "):
+        in_items = l.startswith("## Items")
+    elif in_items and l.startswith("|"):
+        cells = [c.strip() for c in l.strip().strip("|").split("|")]
+        m = re.match(r"[*`]*([A-Za-z]*[0-9][\w.]*|[A-Za-z][\w.-]*[0-9])", cells[0])
+        if not m or len(cells) < 2:
+            continue
+        # The whole item is done: a cell is "done ...", or says "<ID> DONE" in so many words.
+        ident = m.group(1)
+        if not any(re.match(r"[*`]*(done|xong|cancelled)\b", c, re.I) or re.search(re.escape(ident) + r" DONE\b", c) for c in cells[1:]):
+            open_ids.add(ident)
+try:
+    accepted = {l.split("\t")[0] for l in open(os.path.join(d, "accepted.tsv"), encoding="utf-8")}
+except OSError:
+    accepted = set()
+
+def names_open_item(entry):
+    for m in re.finditer(r"(?<![\w-])([A-Za-z]*[0-9][\w.]*?)((?:-[A-Za-z0-9]+)*)(?![\w-])", entry):
+        if m.group(1) not in open_ids:
+            continue
+        parts = m.group(2).split("-")[1:]
+        # M1-p04-review belongs to M1-p04: done when any prefix of it was accepted.
+        if not parts or not any("-".join([m.group(1)] + parts[:n]) in accepted for n in range(1, len(parts) + 1)):
+            return True
+    return False
+
+DELEGATED = re.compile(r"\[keep\]|delegat|scope:|\bcovers\b|authori[sz]|ủy quyền|uỷ quyền", re.I)
+limit = datetime.date.today() - datetime.timedelta(days=3)
+entries, head = [], []
+for l in lines[start + 1:end]:
+    if re.match(r"[-*] ", l):
+        entries.append([l])
+    elif entries and l.strip() and l[0] in " \t":
+        entries[-1].append(l)          # a wrapped line belongs to its entry
+    elif entries:
+        entries.append([l])            # a blank line or other text stays where it is
+    else:
+        head.append(l)
+keep, move = [], []
+for e in entries:
+    whole = "".join(e)
+    m = re.match(r"[-*] \**(\d{4})-(\d\d)-(\d\d)", whole)
+    try:
+        old = bool(m) and datetime.date(*map(int, m.groups())) < limit
+    except ValueError:
+        old = False
+    (move if old and not DELEGATED.search(whole) and not names_open_item(whole) else keep).append(whole)
+
+size = len(text.encode())
+moved = sum(len(e.encode()) for e in move)
+print(f"supervisor-check: {len(move)} decision(s) {'can be' if dry else ''}{' ' if dry else ''}archived, {len([e for e in keep if e.strip()])} kept; state.md {size // 1024} KB -> {(size - moved) // 1024} KB")
+if dry or not move:
+    sys.exit(0)
+
+def write(p, s):
+    with open(p + ".new", "w", encoding="utf-8") as f:
+        f.write(s); f.flush(); os.fsync(f.fileno())
+    os.replace(p + ".new", p)
+
+# Archive first: when this stops half-way, an entry is in both files, never in neither, and the
+# next run does not add it twice.
+try:
+    old = open(arch, encoding="utf-8").read()
+except OSError:
+    old = "# Archived decisions\n\nMoved from state.md by `supervisor-check.sh archive-decisions`, unchanged. They still hold.\n\n"
+if not old.endswith("\n"):
+    old += "\n"
+move = [e if e.endswith("\n") else e + "\n" for e in move]
+write(arch, old + "".join(e for e in move if ("\n" + e) not in old))
+note = "Older decisions: `state-archive.md` (still in force; search it before you ask the operator again).\n"
+if note not in head:
+    head = ["\n", note, "\n"] + [l for l in head if l.strip()]
+write(path + ".bak", text)
+if open(path, encoding="utf-8").read() != text:
+    sys.exit("supervisor-check: state.md changed meanwhile and was left as it is; run archive-decisions again")
+write(path, "".join(lines[:start + 1] + head + keep + lines[end:]))
+PY
+}
+
 cmd_accepted() { [ -s "$DIR/accepted.tsv" ] && cat "$DIR/accepted.tsv"; return 0; }
 
 cmd_grant_script() {
@@ -1373,5 +1516,6 @@ case "$cmd" in
   accept) cmd_accept "$@" ;;
   confirm) cmd_confirm "$@" ;;
   accepted) cmd_accepted ;;
+  archive-decisions) cmd_archive_decisions "$@" ;;
   *) usage; exit 2 ;;
 esac

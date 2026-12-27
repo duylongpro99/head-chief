@@ -111,5 +111,56 @@ if [ "$(uname -s)" = Darwin ]; then
 else OUT="overnight: until x WARN: overnight mode is on but the machine runs on battery"; fi
 if [ "$none" -eq 0 ] && ! printf '%s' "$a" | grep -q 'overnight:' && has 'overnight: until ' && has 'WARN: overnight mode is on but the machine runs on battery'; then ok "$name"; else fail "$name" "none=$none $OUT"; fi
 
+OLD="$(date -v-10d '+%Y-%m-%d' 2>/dev/null || date -d '10 days ago' '+%Y-%m-%d')"; NEW="$(date '+%Y-%m-%d')"
+decisions() { cat > "$D/state.md" <<X
+# State
+## Config
+- session dir: /tmp
+## Items
+| Item | Depends | Status |
+|---|---|---|
+| M0 Base | - | **M0 DONE** |
+| M1 Next | M0 | cooking |
+## Decisions
+
+- $OLD 10:00 supervisor: M0-p01 accepted.
+- $OLD 10:01 supervisor: M1-p01-review closed,
+  with a second line.
+- $OLD 10:02 supervisor: M1-p02-cook uses port 80.
+- $OLD 10:03 supervisor: M1 needs phase order 3, 4.
+- $OLD 10:04 operator D2: "yes". Delegation scope: CI only.
+- $OLD 10:05 supervisor: naming rule. [keep]
+- $NEW 10:06 supervisor: M0 follow-up filed.
+- no date: M0 note
+## Notes
+- $OLD not a decision
+X
+  printf 'M1-p01\tabc\t%s\ttests\n' "$OLD" > "$D/accepted.tsv"; }
+
+t "archive-decisions moves only old decisions about finished work, once, and loses no line"
+new_repo arch; decisions; cp "$D/state.md" "$ROOT/before"; run "$CHECK" archive-decisions "$D"; a="$OUT"; run "$CHECK" archive-decisions "$D"
+moved="$(grep -c "^- $OLD" "$D/state-archive.md")"; cp "$D/state-archive.md" "$ROOT/arch1"; cp "$ROOT/before" "$D/state.md"; "$CHECK" archive-decisions "$D" > /dev/null
+if printf '%s' "$a" | grep -q '2 decision(s) archived' && has ': 0 decision(s)' && [ "$moved" -eq 2 ] && grep -q 'with a second line' "$D/state-archive.md" \
+  && grep -q 'M0-p01' "$D/state-archive.md" && [ "$(grep -cE 'port 80|order 3|CI only|\[keep\]|follow-up|no date|not a decision' "$D/state.md")" -eq 7 ] \
+  && ! grep -q 'M0-p01\|M1-p01' "$D/state.md" && cmp -s "$ROOT/before" "$D/state.md.bak" && cmp -s "$ROOT/arch1" "$D/state-archive.md" \
+  && [ -z "$(grep -vxF -f "$D/state.md" "$ROOT/before" | grep -vxF -f "$D/state-archive.md")" ]; then ok "$name"; else fail "$name" "$a
+$(cat "$D/state.md" "$D/state-archive.md")"; fi
+
+t "archive-decisions that cannot write leaves state.md as it was"
+decisions; cp "$D/state.md" "$ROOT/before"; rm -f "$D/state-archive.md"; mkdir "$D/state-archive.md.new"; run "$CHECK" archive-decisions "$D"; rmdir "$D/state-archive.md.new"
+if [ "$RC" -ne 0 ] && cmp -s "$ROOT/before" "$D/state.md"; then ok "$name"; else fail "$name" "$OUT"; fi
+
+t "resume asks for archive-decisions only when state.md is long and has something to move"
+run "$CHECK" resume "$D"; a="$OUT"; awk 'BEGIN { for (i = 0; i < 700; i++) print "- '"$NEW"' 11:00 supervisor: a decision of today, long enough" }' > "$ROOT/more"
+sed -i.bak "/^## Decisions/r $ROOT/more" "$D/state.md"; run "$CHECK" resume "$D"; b="$OUT"; "$CHECK" archive-decisions "$D" > /dev/null; run "$CHECK" resume "$D"
+if ! printf '%s' "$a" | grep -q 'archive-decisions' && printf '%s' "$b" | grep -q 'state.md is .* KB.*2 decision(s) can be archived.*archive-decisions' && ! has 'archive-decisions'; then ok "$name"; else fail "$name" "$b
+== $OUT"; fi
+
+t "preflight warns when this session compacts above 250 thousand tokens, and names the command"
+pf() { OUT="$(HERDR_ENV=1 HOME="$ROOT/home0" SUPERVISOR_CHECK_CLAUDE_ARGS="$1" "$CHECK" preflight "$R" 2>&1)"; }
+mkdir -p "$ROOT/home0" "$R/.claude"; pf 'claude --settings {"autoCompactWindow":400000}'; a="$OUT"; pf 'claude --settings {"autoCompactWindow":200000}'; b="$OUT"
+echo '{"autoCompactWindow": 300000}' > "$R/.claude/settings.json"; pf 'claude'
+if printf '%s' "$a" | grep -q 'WARN: this session compacts only at 400000 tokens.*--compact-window 200000' && ! printf '%s' "$b" | grep -q 'compacts only' && has 'compacts only at 300000'; then ok "$name"; else fail "$name" "$a"; fi
+
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]
