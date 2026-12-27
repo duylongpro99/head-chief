@@ -124,5 +124,16 @@ printf '%s\n' "$line" > "$RUNS"; merge_branch m2 src/g.py 'x = 1'; try --also "$
 if [ -z "$bad" ]; then ok "$name"; else fail "$name" "wrong:$bad
 $OUT"; fi
 
+t "reopen starts a finished supervision again and keeps what was accepted; a running one is refused"
+new_repo again; "$PW" init "$D" --session a1 > /dev/null 2>&1; merge_branch m1 src/f.py 'x = 1'; run_ok "$CHECK" accept "$D" M1 "$SHA" --merge --scope src
+run "$CHECK" reopen "$D"; a="$RC$OUT"; "$PW" close "$D" > /dev/null 2>&1; printf '| M1-cook | W:p1 | running |\n' > "$D/sessions.md"; run "$CHECK" reopen "$D"; b="$RC$OUT"
+sed -i.bak 's/running/stopped/' "$D/sessions.md"; echo l > "$R/later.py"; g add later.py; g commit -q -m "feat: later"; echo u > "$R/stray.txt"; run "$CHECK" reopen "$D"; c="$RC$OUT"
+"$PW" init "$D" --session a2 > /dev/null 2>&1; d=$?; merge_branch m2 src/g.py 'x = 1'; run_ok "$CHECK" accept "$D" M2 "$SHA" --merge --scope src
+if [[ "$a" == 2*"was not finished"* ]] && [[ "$b" == 2*"running session"* ]] && [[ "$c" == 0*"accepted before: 1 item"*"feat: later"* ]] && [ "$d" -eq 0 ] \
+  && [ "$RC" -eq 0 ] && ! has "stray.txt" && [ "$(cut -f1 "$D/accepted.tsv" | tr '\n' ' ')" = "M1 M2 " ]; then ok "$name"; else fail "$name" "$a
+== $b
+== $c
+== $OUT"; fi
+
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

@@ -14,6 +14,7 @@
 #   supervisor-check.sh confirm <dir> <item>
 #   supervisor-check.sh accepted <dir>
 #   supervisor-check.sh archive-decisions <dir> [--dry-run]
+#   supervisor-check.sh reopen <dir>
 #
 # preflight: run first at Start, before the supervisor folder exists. Checks HERDR_ENV=1,
 #   resolves the eight script paths (this skill's pending-watch.sh, worker-watch.sh,
@@ -135,6 +136,11 @@
 #   the item's own ID (M1), or a part of it (M1-p04) that accepted.tsv does not have. The old
 #   state.md stays as state.md.bak. An entry already in the archive is not added again. --dry-run
 #   only counts.
+# reopen: for new items in a supervision that was finished (its ledger was closed). Keeps
+#   accepted.tsv, prints the commits that reached main since the end, takes the main head as the
+#   verified head and today's git status as the baseline (the old one stays as
+#   status-baseline.bak), and prints the next commands. It refuses while the supervision still
+#   runs: the ledger is not closed, a watcher is on, or sessions.md has a running row.
 set -uo pipefail
 
 die() { echo "supervisor-check: $*" >&2; exit 2; }
@@ -1440,6 +1446,35 @@ write(path, "".join(lines[:start + 1] + head + keep + lines[end:]))
 PY
 }
 
+cmd_reopen() {
+  [ "$#" -eq 0 ] || die "usage: reopen <dir>"
+  load_conf
+  local ledger head verified pid
+  ledger="$(head -n 1 "$DIR/ledger.path" 2>/dev/null)"
+  case "$ledger" in "$DIR"/pending-decisions.final*) ;; *) die "reopen: this supervision was not finished (its ledger ${ledger:-is missing}); run resume instead" ;; esac
+  for pid in "$DIR/.pending-state/pid" "$DIR/.worker-watch/pid"; do
+    pid="$(cat "$pid" 2>/dev/null)"
+    [ -z "$pid" ] || ! ps -p "$pid" -o command= 2>/dev/null | grep -q -- "-watch.sh watch" || die "reopen: a watcher of this folder still runs (PID $pid); run resume instead"
+  done
+  ! grep -qE '\|[[:space:]]*(\*\*)?running' "$DIR/sessions.md" 2>/dev/null || die "reopen: sessions.md still has a running session; stop it and mark the row first"
+  head="$(git -C "$REPO" rev-parse "$MAIN")"; verified="$(cat "$CHECK/verified-head" 2>/dev/null)"
+  echo "supervisor-check: reopen $DIR"
+  echo "accepted before: $(grep -c . "$DIR/accepted.tsv" 2>/dev/null || true) item(s), kept"
+  if [ -n "$verified" ] && git -C "$REPO" merge-base --is-ancestor "$verified" "$head" 2>/dev/null; then
+    echo "commits on $MAIN since the end ($(git -C "$REPO" rev-list --first-parent --count "$verified..$head")); nobody checked them, so look at what they change before new work builds on them:"
+    git -C "$REPO" log --first-parent --format='  %h %an %s' "$verified..$head" | head -n 50
+  else echo "WARN: the old verified head ${verified:-<none>} is not an ancestor of $MAIN: its history was rewritten. Tell the operator."; fi
+  echo "$head" > "$CHECK/verified-head"
+  [ ! -f "$CHECK/status-baseline" ] || cp "$CHECK/status-baseline" "$CHECK/status-baseline.bak"
+  git -C "$REPO" status --porcelain > "$CHECK/status-baseline"
+  rm -rf "$CHECK/pending" "$CHECK/fingerprint" "$CHECK/last-resume"
+  echo "verified head is now $(git -C "$REPO" rev-parse --short "$head"); baseline: $(grep -c . "$CHECK/status-baseline" || true) path(s) modified or untracked"
+  echo "Next, in order:"
+  echo "  1. $(q "$PW") init $(q "$DIR") --session <this session's name>   (brings back the questions still open)"
+  echo "  2. In state.md: this session's name and \"loop: running\" in Config, the script paths preflight prints now, the new items in Items."
+  echo "  3. $(q "$PW") watch $(q "$DIR")   (with run_in_background), then resume --full"
+}
+
 cmd_accepted() { [ -s "$DIR/accepted.tsv" ] && cat "$DIR/accepted.tsv"; return 0; }
 
 cmd_grant_script() {
@@ -1516,6 +1551,7 @@ case "$cmd" in
   accept) cmd_accept "$@" ;;
   confirm) cmd_confirm "$@" ;;
   accepted) cmd_accepted ;;
+  reopen) cmd_reopen "$@" ;;
   archive-decisions) cmd_archive_decisions "$@" ;;
   *) usage; exit 2 ;;
 esac

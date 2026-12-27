@@ -423,3 +423,7 @@ until it is answered. Do these steps in order:
    left running.
 
 Never report the roadmap or plan as complete while any item is not done.
+
+**Reopen.** When the operator adds items to a supervision that was finished, do not run Start
+and do not make a second folder. Run `supervisor-check.sh reopen <dir>` and follow the steps it
+prints. Read the commits it lists as made since the end before you brief new work.

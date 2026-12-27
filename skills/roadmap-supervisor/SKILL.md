@@ -36,7 +36,7 @@ Start every session with `create-session.sh`, run from the session directory (se
 
 The loop prompt names the supervisor folder. Without a loop prompt, look for
 `plans/*-supervisor/state.md` that belongs to this work, and ask the operator if more than
-one matches. When `<dir>/state.md` exists, never run Start again. Rebuild state instead:
+one matches. When `<dir>/state.md` exists, never run Start again (new items after a Finish: "Reopen" in `references/monitoring-loop.md`). Rebuild state instead:
 
 1. Run `supervisor-check.sh resume <dir>`; after a compaction or a restart, with `--full`. If it prints `NO CHANGE`, do its `Next:` line and stop here.
 2. Read `<dir>/state.md` and `<dir>/sessions.md` when their text is not in this conversation. Do every line under "DO now", in order, and keep to the rules it prints at the end. Do not Read the whole ledger.
