@@ -131,14 +131,92 @@ else fail "$name" "rc=$rc out=$out"; fi
 name="heavy-run --holder names the holder, and prints nothing when the lock is free"
 total=$((total + 1)); new_lock holder
 free="$("$HR" --holder)"; hold_lock "$$"; out="$("$HR" --holder)"
-if [ -z "$free" ] && [ "$out" = "PID $$ (/somewhere: pnpm test), running since 2026-01-01 00:00:00" ]; then ok "$name"
+if [ -z "$free" ] && printf '%s' "$out" | grep -qE "^PID $$ \(/somewhere: pnpm test\), running since 2026-01-01 00:00:00; held [0-9]+s, 0 waiting$"; then ok "$name"
 else fail "$name" "free=$free out=$out"; fi
 
 name="heavy-run with no command prints the usage and exits 2"
 total=$((total + 1)); new_lock usage
 out="$("$HR" 2>&1)"; rc=$?
-if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q 'heavy-run.sh \[--timeout <seconds>\] -- <command>'; then ok "$name"
+if [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q 'heavy-run.sh \[--timeout <seconds>\] .*-- <command>'; then ok "$name"
 else fail "$name" "rc=$rc out=$out"; fi
+
+name="waiting heavy-runs take the lock in the order they came, also when the last holder asks again at once"
+total=$((total + 1)); new_lock order
+tickets() { find "$ROOT/$1/heavy-run.queue" -type f -name '[0-9]*' 2>/dev/null | wc -l | tr -d ' '; }
+queued() { [ "$(tickets "$1")" -ge "$2" ]; }
+( "$HR" -c "echo a1 >> '$LOG'; sleep 3"; "$HR" -c "echo a2 >> '$LOG'" ) 2> /dev/null & p1=$!
+wait_for 5 test -s "$LOG"
+"$HR" -c "echo b >> '$LOG'" 2> "$ROOT/order/err-b" & p2=$!; wait_for 5 queued order 1
+"$HR" -c "echo c >> '$LOG'" 2> "$ROOT/order/err-c" & p3=$!; wait_for 5 queued order 2
+held="$("$HR" --holder)"
+wait "$p1" "$p2" "$p3"
+if [ "$(tr '\n' ' ' < "$LOG")" = "a1 b c a2 " ] && [ "$(tickets order)" -eq 0 ] \
+  && printf '%s' "$held" | grep -q ', 2 waiting$' && grep -q 'place 2 of 2 in the queue' "$ROOT/order/err-c"; then ok "$name"
+else fail "$name" "log=$(tr '\n' ' ' < "$LOG") held=$held $(cat "$ROOT"/order/err-*)"; fi
+
+name="a queue ticket of a dead process, or of a reused PID, does not block the queue"
+total=$((total + 1)); new_lock deadticket; mkdir -p "$ROOT/deadticket/heavy-run.queue"
+sh -c 'exit 0' & dead=$!; wait "$dead"
+echo 'Thu Jan  1 00:00:00 1970' > "$ROOT/deadticket/heavy-run.queue/000000000000000001-$dead"
+echo 'Thu Jan  1 00:00:00 1970' > "$ROOT/deadticket/heavy-run.queue/000000000000000002-$$"
+out="$("$HR" --timeout 5 -- echo ran 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "ran" ] && [ "$(tickets deadticket)" -eq 0 ]; then ok "$name"
+else fail "$name" "rc=$rc out=$out tickets=$(tickets deadticket)"; fi
+
+name="a waiter that gives up or is interrupted leaves no ticket"
+total=$((total + 1)); new_lock leave; hold_lock "$$"
+"$HR" --timeout 1 -- echo ran > /dev/null 2>&1; rc1=$?
+"$HR" -- echo ran > /dev/null 2>&1 & hr=$!; wait_for 5 queued leave 1; kill -TERM "$hr"; wait "$hr"; rc2=$?
+if [ "$rc1" -eq 75 ] && [ "$rc2" -eq 143 ] && [ "$(tickets leave)" -eq 0 ]; then ok "$name"
+else fail "$name" "rc1=$rc1 rc2=$rc2 tickets=$(tickets leave)"; fi
+
+name="a command past --max-run is stopped with its grandchildren, exit 124, and the lock is released"
+total=$((total + 1)); new_lock maxrun
+out="$("$HR" --max-run 1 -c "sh -c 'trap \"\" TERM; echo \$\$ > \"$LOG\"; while :; do sleep 1; done' & wait # $ROOT" 2>&1)"; rc=$?
+inner="$(cat "$LOG" 2>/dev/null)"
+if [ "$rc" -eq 124 ] && [ -n "$inner" ] && ! kill -0 "$inner" 2>/dev/null && [ ! -e "$HEAVY_RUN_LOCK" ] \
+  && printf '%s' "$out" | grep -qxF "heavy-run: stopped after 1s (--max-run)" && [ "$(cut -f3 "$ROOT/maxrun/runs.tsv")" = 124 ]; then ok "$name"
+else fail "$name" "rc=$rc inner=$inner out=$out lock: $(ls "$HEAVY_RUN_LOCK" 2>&1)"; fi
+
+name="time spent waiting for the lock does not count towards --max-run"
+total=$((total + 1)); new_lock maxwait
+"$HR" -c "echo 1 >> '$LOG'; sleep 4" & hr=$!; wait_for 5 test -s "$LOG"
+out="$("$HR" --max-run 3 -c "sleep 1; echo ran" 2>/dev/null)"; rc=$?; wait "$hr"
+out2="$("$HR" --max-run 0 -- echo unlimited 2>&1)"; "$HR" --max-run x -- echo no > /dev/null 2>&1; rc2=$?
+if [ "$rc" -eq 0 ] && [ "$out" = ran ] && [ "$out2" = unlimited ] && [ "$rc2" -eq 2 ]; then ok "$name"
+else fail "$name" "rc=$rc out=$out out2=$out2 rc2=$rc2"; fi
+
+name="--max-load waits without holding the lock, and gives up with exit 75 naming the load"
+total=$((total + 1)); new_lock maxload; echo 9.5 > "$ROOT/maxload/load"; export HEAVY_RUN_LOADAVG_FILE="$ROOT/maxload/load"
+out="$("$HR" --max-load 8 --timeout 1 -- echo ran 2>&1)"; rc=$?
+"$HR" --max-load 8 --timeout 30 -c "echo ran >> '$LOG'" 2> /dev/null & hr=$!; wait_for 5 queued maxload 1; sleep 1
+free=0; [ -e "$HEAVY_RUN_LOCK" ] || [ -e "$LOG" ] || free=1
+echo 2.1 > "$ROOT/maxload/load"; wait "$hr"; rc2=$?; unset HEAVY_RUN_LOADAVG_FILE
+if [ "$rc" -eq 75 ] && printf '%s' "$out" | grep -q 'gave up after 1s; the 1-minute load is 9.5, not below 8' && [ "$free" -eq 1 ] && [ "$rc2" -eq 0 ] && [ -s "$LOG" ]; then ok "$name"
+else fail "$name" "rc=$rc out=$out free=$free rc2=$rc2"; fi
+
+name="a wait prints once while nothing changes"
+total=$((total + 1)); new_lock quiet; hold_lock "$$"
+out="$("$HR" --timeout 4 -- echo ran 2>&1)"
+if [ "$(printf '%s\n' "$out" | grep -c 'waiting for')" -eq 1 ]; then ok "$name"
+else fail "$name" "$out"; fi
+
+name="runs.tsv records the tree of a clean checkout only, and never the command"
+total=$((total + 1)); new_lock runs; RP="$ROOT/runs/repo"; mkdir -p "$RP/sub"; git -C "$RP" init -q
+echo x > "$RP/f"; echo y > "$RP/sub/g"; git -C "$RP" add .; git -C "$RP" -c user.name=t -c user.email=t@example.com commit -q -m x
+want="$(git -C "$RP" rev-parse 'HEAD^{tree}')"
+( cd "$RP" && "$HR" -c 'echo canary-word >/dev/null'; "$HR" -- sh -c 'exit 3'; cd sub && "$HR" -- true; cd .. && "$HR" -c 'touch made'; "$HR" -- true )
+T="$ROOT/runs/runs.tsv"; h="$(printf '%s' 'echo canary-word >/dev/null' | shasum -a 256 | cut -d' ' -f1)"
+if [ "$(cut -f5 "$T" | tr '\n' ' ')" = "$want $want - - - " ] && [ "$(cut -f3 "$T" | tr '\n' ' ')" = "0 3 0 0 0 " ] \
+  && [ "$(head -n 1 "$T" | cut -f6)" = "$h" ] && ! grep -q canary-word "$T"; then ok "$name"
+else fail "$name" "want=$want $(cat "$T")"; fi
+
+name="runs.tsv keeps the last 1000 runs"
+total=$((total + 1)); new_lock runcap
+awk 'BEGIN { for (i = 1; i <= 1200; i++) printf "%d\t1\t0\t/x\t-\th\n", i }' > "$ROOT/runcap/runs.tsv"
+"$HR" -- true
+if [ "$(grep -c . "$ROOT/runcap/runs.tsv")" -eq 1000 ] && [ "$(head -n 1 "$ROOT/runcap/runs.tsv" | cut -f1)" = 202 ]; then ok "$name"
+else fail "$name" "$(grep -c . "$ROOT/runcap/runs.tsv") lines"; fi
 
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]
