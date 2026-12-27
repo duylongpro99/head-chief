@@ -56,5 +56,9 @@ git -C "$D" init -q; "$PW" init "$D" --session s1 > /dev/null 2>&1; ask M1 one >
 "$PW" close "$D" > /dev/null 2>&1; "$PW" init "$D" --session s2 > /dev/null 2>&1; next="$(ask M3 three)"
 if [ "$next" = D3 ] && [ "$("$PW" list "$D" | grep -c .)" -eq 2 ]; then ok "$name"; else fail "$name" "$next $("$PW" list "$D" 2>&1)"; fi
 
+t "add and action-add store a separator in the scope or title as a dash and say so"
+a="$(ask 'M1 · phase 2 · x' one)"; b="$(act 'Run · it')"
+if [ "$a$b" = D1A1 ] && "$PW" list "$D" | grep -q '^D1 · M1 - phase 2 - x · unseen' && [ "$("$PW" action-list "$D")" = "A1 · Run - it" ] && [ "$(grep -c 'was stored as' "$D/err")" -eq 2 ]; then ok "$name"; else fail "$name" "$a $b $(cat "$D/err")"; fi
+
 echo "$pass/$total passed"
 [ "$pass" -eq "$total" ]

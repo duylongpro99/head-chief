@@ -59,7 +59,8 @@
 # add, action-add: refuse a body in which secret-scan.sh finds a likely secret (exit 1, the
 #   hits named by line and kind, never the value).
 # Actions: <dir>/operator-actions.md holds the steps the operator must run by hand, so they do
-#   not scroll away in chat. action-add takes a file whose first line is the title, followed
+#   not scroll away in chat. action-add takes a file whose first line is the title
+#   (a " · " in it, or in the scope given to add, is stored as " - "), followed
 #   by the steps or commands, a "Check:" line and a "Rollback:" line; it appends
 #   "Reply: A<n> done"; it refuses a body line that starts with "## ". action-done marks the
 #   action DONE with the time and the operator's words, which must be one line and hold no
@@ -336,6 +337,15 @@ require_open() {
   [ "$(printf '%s' "$rec" | cut -f2)" = OPEN ] || die "$1 is not OPEN"
 }
 
+# plain_title <command> <what> <text>: the text with each " · ", which separates the fields of a
+# header, written as " - ". Says so on stderr.
+plain_title() {
+  local s="$3"
+  while [ "${s#* · }" != "$s" ]; do s="${s%% · *} - ${s#* · }"; done
+  [ "$s" = "$3" ] || echo "pending-watch: $1: ' · ' separates header fields, so the $2 was stored as '$s'" >&2
+  printf '%s' "$s"
+}
+
 # refuse_secrets <file> <what>: exit 1, naming each hit without its value, when the file looks
 # like it holds a secret.
 refuse_secrets() {
@@ -358,7 +368,8 @@ cmd_action_add() {
   title="$(printf '%s\n' "$body" | head -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   rest="$(printf '%s\n' "$body" | tail -n +2)"
   [ -n "$title" ] || die "action-add: the first line must be the title"
-  case "$title" in *" · "*|"#"*) die "action-add: the title must not contain ' · ' or start with '#'" ;; esac
+  case "$title" in "#"*) die "action-add: the title must not start with '#'" ;; esac
+  title="$(plain_title "action-add" "title" "$title")"
   printf '%s\n' "$rest" | grep -q '^Check:' || die "action-add: add a 'Check:' line: how the operator sees that it worked"
   printf '%s\n' "$rest" | grep -q '^Rollback:' || die "action-add: add a 'Rollback:' line: how to undo it, or 'none needed' and why"
   [ -n "$(printf '%s\n' "$rest" | grep -v -e '^Check:' -e '^Rollback:' | tr -d '[:space:]')" ] || die "action-add: no steps or commands between the title and Check:"
@@ -472,7 +483,7 @@ cmd_add() {
   scope="$(printf '%s\n' "$body" | head -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   rest="$(printf '%s\n' "$body" | tail -n +2)"
   [ -n "$scope" ] || die "add: the first stdin line must be the scope"
-  case "$scope" in *" · "*) die "add: the scope must not contain ' · '" ;; esac
+  scope="$(plain_title "add" "scope" "$scope")"
   [ -n "$(printf '%s' "$rest" | tr -d '[:space:]')" ] || die "add: no question after the scope line"
   parse_checked > /dev/null || exit $?
   take_snapshot
