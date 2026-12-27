@@ -213,6 +213,8 @@ The supervisor runs for days and reads its whole context again each time it wake
 | --- | --- |
 | Get a newer version of the skill | `git -C ~/personal/head-chief pull`. Every linked project uses the new code at once; do it when no supervisor is mid-run. |
 | Apply a setting a pull added (such as a new hook) | `~/personal/head-chief/install.sh --sync-settings` |
+| Add items to a finished supervision | Ask the supervisor in a new session: "reopen the supervision in plans/<folder> and add …". What was accepted stays accepted. |
+| Read what supervisors reported about the skill | `~/personal/head-chief/skills/roadmap-supervisor/scripts/collect-feedback.sh --scan ~/personal` |
 | Remove it from the project | `~/personal/head-chief/install.sh --uninstall --project --skill roadmap-supervisor`. This removes the link, the grant, the hook and the registry line. It keeps `managed-session` and never deletes `~/supervisor`. |
 
 ### Install, update and uninstall across repos
@@ -317,7 +319,7 @@ skills/
     scripts/               # pending-watch.sh (no-model ledger watcher and writer), worker-watch.sh
                            # (no-model watcher of the workers), supervisor-check.sh (setup, resume,
                            # accept/confirm gate), heavy-run.sh (one heavy command at a time),
-                           # overnight.sh, envoy-session.sh (envoy workers), resume-rules.txt, and their tests
+                           # overnight.sh, collect-feedback.sh, envoy-session.sh (envoy workers), resume-rules.txt, and their tests
   ak-proposal-review/      # Standalone: local HTML proposal review
   ui-paper-pencil-design/  # Standalone: paper-and-pencil page style
   mac-app-leftovers/       # Standalone: find and clean leftovers of uninstalled macOS apps (also a uv script)
@@ -341,6 +343,7 @@ python3 scripts/quick_validate.py        # structural validation (ownership, res
 bash skills/roadmap-supervisor/scripts/tests/test-pending-watch.sh   # ledger watcher, stubbed herdr and terminal-notifier
 bash skills/roadmap-supervisor/scripts/tests/test-pending-close-items.sh # cancel and supersede in the ledger
 bash skills/roadmap-supervisor/scripts/tests/test-worker-watch.sh    # worker events, stubbed herdr, process list and transcripts
+bash skills/roadmap-supervisor/scripts/tests/test-collect-feedback.sh # feedback files of every project
 bash skills/roadmap-supervisor/scripts/tests/test-heavy-run.sh       # the heavy-run lock, its queue and limits
 bash skills/roadmap-supervisor/scripts/tests/test-overnight.sh       # overnight mode, stubbed caffeinate
 bash skills/roadmap-supervisor/scripts/tests/test-supervisor-check.sh # the accept/confirm gate, on a temp git repo
