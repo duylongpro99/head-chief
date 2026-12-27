@@ -119,7 +119,7 @@ If the role's skill is not installed (recorded in `state.md` Decisions), leave o
   5. Once the report passes, stop the session, update `sessions.md` and the item in `state.md` Items, and start the next step.
 - A worker that is idle without having reported, a pane that is gone, and an item that has failed two review-and-fix rounds each have a rule in `references/monitoring-loop.md`. Follow it; do not improvise.
 - **Footer.** While `pending-watch.sh line <dir>` prints anything (open `D<n>` decisions and `A<n>` operator actions), end every turn with that line, unchanged. If it ends with `(watcher off)`, first start `pending-watch.sh watch <dir>` in the background.
-- **Reporting.** After each milestone or phase merge, first run the permission step in `references/permission-suggestions.md`. After each merge, and at each decision point, tell the operator three things, in a few lines: the result first, then what is running, then what waits on them.
+- **Reporting.** After each merge, and at each decision point, tell the operator three things, in a few lines: the result first, then what is running, then what waits on them.
 
 ## Operator gate
 
