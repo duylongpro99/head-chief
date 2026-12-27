@@ -14,9 +14,13 @@
 #                                   # (scope line first); prints the new D<n>
 #   pending-watch.sh record <dir> D<n> <dialog|chat|file> [text]  # stamp the answer, archive the item
 #   pending-watch.sh seen   <dir> D<n>  # set Seen: [x]
+#   pending-watch.sh cancel <dir> D<n> --reason '<why>'      # the question is not needed any more
+#   pending-watch.sh supersede <dir> D<n> --file <path>      # ask it anew; prints the new D<n>
 #   pending-watch.sh stop   <dir>   # stop a running watcher and restore the tab label
 #   pending-watch.sh action-add  <dir> --file <path>  # a step the operator must run; prints A<n>
 #   pending-watch.sh action-done <dir> A<n> <text>    # the operator's confirmation, verbatim
+#   pending-watch.sh action-cancel <dir> A<n> --reason '<why>'
+#   pending-watch.sh action-supersede <dir> A<n> --file <path>  # prints the new A<n>
 #   pending-watch.sh action-list <dir>                # one line per OPEN action: A<n> · title
 #
 # watch: badges the Herdr tab "<base> ⏳N" (N = open, unseen items), notifies each new item
@@ -35,7 +39,7 @@
 #   that process is gone, so a crashed or closed session leaves no watcher behind.
 # line, answers, list: exit 2 on a malformed "## D" header. answers prints each block from
 #   its "## D" line to the next "## " line, blocks separated by one blank line.
-# add, record, seen: the only writers of the ledger. Each one builds the new file from a
+# add, record, seen, cancel, supersede: the only writers of the ledger. Each one builds the new file from a
 #   snapshot and replaces the ledger only when it is still unchanged; otherwise it writes
 #   nothing and exits 3. Each stores the new hash (like synced), names any other answer still
 #   waiting in the file, and exits 1 for an unknown or non-OPEN D<n>.
@@ -45,6 +49,12 @@
 #   record appends the answered item to <dir>/pending-decisions.archive.md (once
 #   per D<n>) and then removes it from the ledger; for "file" the answer is the text already
 #   in the item, for "dialog" and "chat" the text argument is required.
+#
+# cancel moves an OPEN item to the archive as CANCELLED with the reason. It refuses an item whose
+#   answer is in the file and not recorded: record it instead. It never counts as an answer.
+# supersede adds the new item first, through every check of add, then moves the old one to the
+#   archive as "SUPERSEDED by D<m>". When the add is refused, nothing changed. action-cancel and
+#   action-supersede do the same for an action, which stays in operator-actions.md.
 #
 # add, action-add: refuse a body in which secret-scan.sh finds a likely secret (exit 1, the
 #   hits named by line and kind, never the value).
@@ -123,7 +133,7 @@ parse() {
       if ($0 !~ /^## D/) next
       n = split($0, p, SEP)
       if (n == 4 && p[1] ~ /^## D[0-9]+$/ && trim(p[2]) != "" && p[2] == trim(p[2]) \
-          && p[3] ~ /^(OPEN|ANSWERED)$/ \
+          && p[3] ~ /^(OPEN|ANSWERED|CANCELLED|SUPERSEDED by D[0-9]+)$/ \
           && p[4] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]$/) {
         id = substr(p[1], 4); scope = p[2]; status = p[3]; seen = 0; answered = 0; question = ""; inanswer = 0
       } else {
@@ -317,7 +327,10 @@ require_open() {
   parse_checked > /dev/null || exit $?
   rec="$(record_of "$1")"
   if [ -z "$rec" ]; then
-    if grep -q "^## $1 · " "$ARCHIVE" 2>/dev/null; then die "$1 is already recorded in $ARCHIVE"; fi
+    if grep -q "^## $1 · " "$ARCHIVE" 2>/dev/null; then
+      grep -q "^## $1 · .* · ANSWERED · " "$ARCHIVE" || die "$1 is already closed in $ARCHIVE, without an answer"
+      die "$1 is already recorded in $ARCHIVE"
+    fi
     die "no item $1 in $LEDGER"
   fi
   [ "$(printf '%s' "$rec" | cut -f2)" = OPEN ] || die "$1 is not OPEN"
@@ -335,7 +348,7 @@ refuse_secrets() {
 # One record per action in operator-actions.md: id \t status \t title.
 action_records() {
   [ -f "$ACTIONS" ] || return 0
-  LC_ALL=C awk -F' · ' '{ sub(/\r$/, "") } /^## A[0-9]+ · (OPEN|DONE) · / { t = $0; sub(/^([^·]*· ){3}/, "", t); print substr($1, 4) "\t" $2 "\t" t }' "$ACTIONS"
+  LC_ALL=C awk -F' · ' '{ sub(/\r$/, "") } /^## A[0-9]+ · (OPEN|DONE|CANCELLED|SUPERSEDED by A[0-9]+) · / { t = $0; sub(/^([^·]*· ){3}/, "", t); print substr($1, 4) "\t" $2 "\t" t }' "$ACTIONS"
 }
 
 cmd_action_add() {
@@ -369,36 +382,76 @@ cmd_action_add() {
 
 cmd_action_done() {
   [ "$#" -eq 2 ] && [ -n "$(printf '%s' "$2" | tr -d '[:space:]')" ] || die "usage: action-done <dir> A<n> '<the operator's words>'"
-  local id="$1" st new
-  case "$id" in A[0-9]*) ;; *) die "not an action id: $id (expected A<n>)" ;; esac
+  local id="$1"
   # One line only: a second line could start a fake "## A<n>" header.
   case "$2" in *$'\n'*|*$'\r'*) die "action-done: the operator's words must be one line; join the lines with ' / '" ;; esac
   local said
   said="$(mktemp "${TMPDIR:-/tmp}/pending-done.XXXXXX")"; TEMPS+=("$said"); trap cleanup_temps EXIT
   printf '%s\n' "$2" > "$said"
   refuse_secrets "$said" "action-done"
-  st="$(action_records | awk -F'\t' -v id="$id" '$1 == id { print $2 }')"
-  [ -n "$st" ] || die "no action $id in $ACTIONS"
-  [ "$st" = OPEN ] || die "$id is already $st"
+  require_open_action "$id"
+  close_action "$id" DONE "Done: $(now_stamp) $2"
+  echo "$id"
+}
+
+# require_open_action <A<n>>: exit 1 unless operator-actions.md holds that action as OPEN.
+require_open_action() {
+  local st
+  case "$1" in A[0-9]*) ;; *) die "not an action id: $1 (expected A<n>)" ;; esac
+  st="$(action_records | awk -F'\t' -v id="$1" '$1 == id { print $2 }')"
+  [ -n "$st" ] || die "no action $1 in $ACTIONS"
+  [ "$st" = OPEN ] || die "$1 is already $st"
+}
+
+# close_action <A<n>> <status> <last line>: set the status and add the line to that action's block.
+close_action() {
+  local id="$1" new
   new="$(mktemp "$DIR/.actions-new.XXXXXX")"; TEMPS+=("$new"); trap cleanup_temps EXIT
-  # The answer goes through the environment: awk -v would expand backslashes in it.
-  STAMP="$(now_stamp)" ANS="$2" LC_ALL=C awk -v id="$id" '
+  # The line goes through the environment: awk -v would expand backslashes in it.
+  ST="$2" LAST="$3" LC_ALL=C awk -v id="$id" '
     { sub(/\r$/, "") }
     function flush(last) {
       if (on) {
         while (n > 0 && buf[n] ~ /^[ \t]*$/) n--
         for (i = 1; i <= n; i++) print buf[i]
-        print "Done: " ENVIRON["STAMP"] " " ENVIRON["ANS"]
+        print ENVIRON["LAST"]
         if (!last) print ""
       }
       n = 0; on = 0
     }
-    /^## / { flush(0); if (index($0, "## " id " · OPEN · ") == 1) { sub(/ · OPEN · /, " · DONE · "); on = 1 } }
+    /^## / { flush(0); if (index($0, "## " id " · OPEN · ") == 1) { sub(/ · OPEN · /, " · " ENVIRON["ST"] " · "); on = 1 } }
     on { buf[++n] = $0; next }
     { print }
     END { flush(1) }' "$ACTIONS" > "$new"
   mv "$new" "$ACTIONS"
+}
+
+# reason_of <command> <args...>: the text of --reason, which must be one line without a secret.
+# Sets REASON.
+reason_of() {
+  local what="$1" f; shift
+  [ "$#" -eq 2 ] && [ "$1" = --reason ] && [ -n "$(printf '%s' "$2" | tr -d '[:space:]')" ] || die "usage: $what <dir> <id> --reason '<why>'"
+  case "$2" in *$'\n'*|*$'\r'*) die "$what: the reason must be one line" ;; esac
+  f="$(mktemp "${TMPDIR:-/tmp}/pending-reason.XXXXXX")"; TEMPS+=("$f"); trap cleanup_temps EXIT
+  printf '%s\n' "$2" > "$f"; refuse_secrets "$f" "$what"
+  REASON="$2"
+}
+
+cmd_action_cancel() {
+  [ "$#" -ge 1 ] || die "usage: action-cancel <dir> A<n> --reason '<why>'"
+  local id="$1"; shift
+  reason_of action-cancel "$@"; require_open_action "$id"
+  close_action "$id" CANCELLED "Cancelled: $(now_stamp) $REASON"
   echo "$id"
+}
+
+cmd_action_supersede() {
+  [ "$#" -eq 3 ] || die "usage: action-supersede <dir> A<n> --file <path>"
+  local id="$1" by; shift
+  require_open_action "$id"
+  by="$(cmd_action_add "$@")" || exit $?
+  close_action "$id" "SUPERSEDED by $by" "Superseded: $(now_stamp) by $by"
+  echo "$by"
 }
 
 cmd_action_list() { action_records | awk -F'\t' '$2 == "OPEN" { print $1 " · " $3 }'; }
@@ -463,6 +516,57 @@ cmd_seen() {
   swap_ledger "$REWRITTEN"
   echo "$id"
   report_waiting
+}
+
+# require_unanswered <D<n>>: exit 1 unless the item is OPEN and holds no answer.
+require_unanswered() {
+  require_open "$1"
+  [ "$(record_of "$1" | cut -f4)" = 0 ] || die "$1 has an answer in the file that is not recorded yet: record it, never drop it"
+}
+
+# close_item <D<n>> <status> <last line>: move the item to the archive with that status, the line
+# in place of its empty Answer: line.
+close_item() {
+  local id="$1" item
+  take_snapshot
+  # The operator may have answered since the check: decide on the snapshot that is replaced.
+  LEDGER="$SNAP" require_unanswered "$id"
+  item="$(LEDGER="$SNAP" blocks "$id" | ST="$2" LAST="$3" LC_ALL=C awk '
+    NR == 1 { sub(/ · OPEN · /, " · " ENVIRON["ST"] " · ") }
+    /^Answer:/ { next }
+    { print }
+    END { print ENVIRON["LAST"] }')"
+  rewrite_item "$id" 'in_item { next } { print }'
+  ensure_unchanged
+  # Archive first, as record does; an item an editor brought back is only removed again.
+  if ! has_item "$ARCHIVE" "$id"; then
+    [ -f "$ARCHIVE" ] || printf '# Answered decisions\n' > "$ARCHIVE"
+    printf '\n%s\n' "$item" >> "$ARCHIVE"
+  fi
+  swap_ledger "$REWRITTEN"
+  report_waiting "$id"
+}
+
+cmd_cancel() {
+  [ "$#" -ge 1 ] || die "usage: cancel <dir> D<n> --reason '<why>'"
+  local id="$1"; shift
+  reason_of cancel "$@"; require_unanswered "$id"
+  close_item "$id" CANCELLED "Cancelled: $(now_stamp) $REASON"
+  echo "$id"
+}
+
+cmd_supersede() {
+  [ "$#" -eq 3 ] || die "usage: supersede <dir> D<n> --file <path>"
+  local id="$1" by; shift
+  require_unanswered "$id"
+  by="$(cmd_add "$@")" || exit $?
+  # In a subshell: the operator may have saved the file in between, and the new item stays then.
+  if ! ( close_item "$id" "SUPERSEDED by $by" "Superseded: $(now_stamp) by $by" ); then
+    echo "$by"
+    echo "pending-watch: $by was added but $id is still in the ledger. Run answers; when $id has no answer: cancel <dir> $id --reason 'superseded by $by'" >&2
+    exit 3
+  fi
+  echo "$by"
 }
 
 cmd_record() {
@@ -840,12 +944,16 @@ case "$cmd" in
   add) cmd_add "$@" ;;
   record) cmd_record "$@" ;;
   seen) cmd_seen "$@" ;;
+  cancel) cmd_cancel "$@" ;;
+  supersede) cmd_supersede "$@" ;;
   init) cmd_init "$@" ;;
   close) cmd_close ;;
   line) cmd_line ;;
   stop) cmd_stop ;;
   action-add) cmd_action_add "$@" ;;
   action-done) cmd_action_done "$@" ;;
+  action-cancel) cmd_action_cancel "$@" ;;
+  action-supersede) cmd_action_supersede "$@" ;;
   action-list) cmd_action_list ;;
   *) usage >&2; exit 2 ;;
 esac

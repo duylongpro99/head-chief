@@ -339,6 +339,7 @@ python3 scripts/quick_validate.py        # structural validation (ownership, res
 
 ```bash
 bash skills/roadmap-supervisor/scripts/tests/test-pending-watch.sh   # ledger watcher, stubbed herdr and terminal-notifier
+bash skills/roadmap-supervisor/scripts/tests/test-pending-close-items.sh # cancel and supersede in the ledger
 bash skills/roadmap-supervisor/scripts/tests/test-worker-watch.sh    # worker events, stubbed herdr, process list and transcripts
 bash skills/roadmap-supervisor/scripts/tests/test-heavy-run.sh       # the heavy-run lock, its queue and limits
 bash skills/roadmap-supervisor/scripts/tests/test-overnight.sh       # overnight mode, stubbed caffeinate

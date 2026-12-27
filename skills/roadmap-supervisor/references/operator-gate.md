@@ -71,7 +71,8 @@ out of view. Before showing it in chat:
 5. When the operator says it is done (`A<n> done`, or their own words about it), first do
    the `Check:` yourself when it is read-only, then run `pending-watch.sh action-done <dir>
    A<n> '<their words, verbatim>'` on one line (join lines with ` / `). If they say it failed, leave it OPEN, decide the next
-   step, and change the action only by adding a new one.
+   step, and change the action only with `action-supersede <dir> A<n> --file <new file>`. One that is
+   no longer needed: `action-cancel <dir> A<n> --reason '<why>'`, and tell them in one line.
 
 The footer line (`pending-watch.sh line`) lists open actions on every turn, and `resume`
 prints them. Never write `operator-actions.md` with Edit, Write or a redirect.
